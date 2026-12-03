@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.ContentScale
@@ -42,6 +43,8 @@ fun AppCard(
     moving: Boolean = false,
     /** Ukryta (widoczna tylko przy „Pokazuj ukryte”) – przygaszona, ze znaczkiem. */
     hidden: Boolean = false,
+    /** Kwadratowy kafelek (Start): logo serwisu z TMDB, a gdy go nie ma – ikona aplikacji. */
+    square: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -56,7 +59,20 @@ fun AppCard(
     ) {
         Box(Modifier.fillMaxSize().alpha(if (hidden) 0.4f else 1f)) {
             val banner = app.banner
-            if (banner != null) {
+            val logo = if (square) rememberServiceLogo(app.label) else null
+            val icon = app.icon
+            if (square && logo != null) {
+                coil.compose.AsyncImage(model = logo, contentDescription = app.label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else if (square && icon != null) {
+                Column(
+                    Modifier.fillMaxSize().padding(4.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Image(icon, contentDescription = null, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(7.dp)))
+                    Text(app.label, fontSize = 7.sp, color = Palette.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+                }
+            } else if (banner != null) {
                 Image(
                     bitmap = banner,
                     contentDescription = app.label,

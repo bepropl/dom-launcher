@@ -49,8 +49,9 @@ import pl.dom.launcher.media.MediaType
 import pl.dom.launcher.media.TmdbImages
 import androidx.compose.foundation.lazy.items
 
-private val AppTileWidth = 110.dp
-private val AppTileHeight = 62.dp
+// Kwadratowe kafelki (test): logo serwisu z TMDB albo ikona aplikacji.
+private val AppTileWidth = 64.dp
+private val AppTileHeight = 64.dp
 
 @Composable
 fun StartScreen(
@@ -116,6 +117,8 @@ fun StartScreen(
     BackHandler(enabled = moving != null) { finishMove() }
 
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
+      // Górna część zajmuje tylko wolne miejsce – rząd aplikacji na dole nigdy się nie spłaszcza.
+      Column(Modifier.weight(1f).fillMaxWidth()) {
         // Ostatnio oglądany serial na pierwszym miejscu – on dostaje dużą kartę.
         val shows = library.showsWithNewEpisodes().sortedByDescending { it.watchedAt }
         // Najwyżej 3 pozycje: jedna duża „Dalej” i dwie mniejsze obok (reszta w Serialach).
@@ -175,9 +178,8 @@ fun StartScreen(
         }
 
         ReadyRow(library, actions)
-
-        // Środek ekranu zostaje pusty – tu widać domek.
-        Spacer(Modifier.weight(1f))
+        // Reszta zostaje pusta – tu widać domek.
+      }
 
         Box(Modifier.fillMaxWidth().padding(horizontal = EdgePadding), contentAlignment = Alignment.Center) {
             if (updateState is UpdateState.Available) {
@@ -201,6 +203,7 @@ fun StartScreen(
                 AppCard(
                     app = app,
                     moving = isMoving,
+                    square = true,
                     modifier = Modifier
                         .size(AppTileWidth, AppTileHeight)
                         .then(if (index == 0) Modifier.focusRequester(firstApp) else Modifier)

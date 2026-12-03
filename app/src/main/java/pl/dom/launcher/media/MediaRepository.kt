@@ -50,13 +50,64 @@ class MediaRepository(
     )
     val providerLogos: StateFlow<Map<String, String>> = _logos.asStateFlow()
 
-    /** Adres logo serwisu po nazwie (dokładnie albo po uproszczonej nazwie, np. „Disney Plus”). */
+    /**
+     * Adres logo serwisu po nazwie: dokładnie, po uproszczonej nazwie („Disney Plus” = „Disney+”)
+     * albo gdy jedna nazwa zawiera drugą („Prime Video” → „Amazon Prime Video”), wtedy najkrótsza.
+     */
     fun logoFor(provider: String?): String? {
         if (provider.isNullOrBlank()) return null
         val logos = _logos.value
         fun norm(t: String) = t.lowercase().replace("plus", "+").filter { it.isLetterOrDigit() || it == '+' }
-        val path = logos[provider] ?: logos.entries.firstOrNull { norm(it.key) == norm(provider) }?.value
+        val n = norm(provider)
+        val path = logos[provider]
+            ?: logos.entries.firstOrNull { norm(it.key) == n }?.value
+            ?: if (n.length >= 3) logos.entries.filter { norm(it.key).contains(n) || n.contains(norm(it.key).takeIf { k -> k.length >= 3 } ?: "\u0000") }
+                .minByOrNull { it.key.length }?.value else null
         return TmdbImages.logo(path)
+    }
+
+    // ---------- W którym z Waszych serwisów jest tytuł (do logo na plakatach z Seerr i wyszukiwania) ----------
+
+    private val providerFile = java.io.File(context.filesDir, "provider_cache.json")
+    /** klucz [nasKey] → (nazwa serwisu albo "" = nie u Was, kiedy sprawdzone). */
+    private val providerCache: MutableMap<String, Pair<String, Long>> = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>().apply {
+        runCatching {
+            val o = org.json.JSONObject(providerFile.readText())
+            o.keys().forEach { k -> o.optJSONArray(k)?.let { put(k, it.optString(0) to it.optLong(1)) } }
+        }
+    }
+
+    private fun saveProviderCache() = runCatching {
+        val o = org.json.JSONObject()
+        providerCache.forEach { (k, v) -> o.put(k, org.json.JSONArray().put(v.first).put(v.second)) }
+        providerFile.writeText(o.toString())
+    }
+
+    /** Dopisuje serwis (jeśli to któryś z Waszych) do tytułów, które go nie mają; wynik pamięta 3 dni. */
+    private suspend fun withProviders(items: List<MediaItem>, mine: List<StreamingProvider>, limit: Int = 80): List<MediaItem> {
+        if (mine.isEmpty()) return items
+        val now = System.currentTimeMillis()
+        val ttl = 3 * 24 * 3600_000L
+        val todo = items.filter { it.provider == null }.take(limit)
+            .filter { providerCache[nasKey(it.type, it.tmdbId)]?.let { c -> now - c.second > ttl } ?: true }
+        if (todo.isNotEmpty()) {
+            todo.chunked(8).forEach { batch ->
+                coroutineScope {
+                    batch.map { item ->
+                        async {
+                            runCatching { tmdb.availability(item.type, item.tmdbId, mine) }.getOrNull()?.let { av ->
+                                providerCache[nasKey(item.type, item.tmdbId)] = (if (av.mine) av.provider.orEmpty() else "") to now
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            saveProviderCache()
+        }
+        return items.map { item ->
+            if (item.provider != null) item
+            else providerCache[nasKey(item.type, item.tmdbId)]?.first?.takeIf { it.isNotBlank() }?.let { item.copy(provider = it) } ?: item
+        }
     }
 
     private suspend fun refreshLogos() {
@@ -161,8 +212,8 @@ class MediaRepository(
                         if (states.isNotEmpty()) _nas.value = _nas.value + states
                         return pages.map { (item, _) -> item.copy(provider = providerOf[item.tmdbId]) }.distinctBy { it.tmdbId }
                     }
-                    movies = fromSeerr(MediaType.MOVIE, tmdbMovies) ?: tmdbMovies
-                    shows = fromSeerr(MediaType.TV, tmdbShows) ?: tmdbShows
+                    movies = fromSeerr(MediaType.MOVIE, tmdbMovies)?.let { withProviders(it, s.providers) } ?: tmdbMovies
+                    shows = fromSeerr(MediaType.TV, tmdbShows)?.let { withProviders(it, s.providers) } ?: tmdbShows
                     // Polskie okładki tam, gdzie TMDB je ma.
                     movies = runCatching { polish.apply(movies) }.getOrDefault(movies)
                     shows = runCatching { polish.apply(shows) }.getOrDefault(shows)
@@ -200,7 +251,8 @@ class MediaRepository(
                 if (states.isNotEmpty()) _nas.value = _nas.value + states
             }?.map { it.first }
         }
-        val found = fromSeerr?.takeIf { it.isNotEmpty() } ?: tmdb.search(text)
+        val found = (fromSeerr?.takeIf { it.isNotEmpty() } ?: tmdb.search(text))
+            .let { list -> runCatching { withProviders(list, settings.current().providers, limit = 24) }.getOrDefault(list) }
         runCatching { polish.apply(found) }.getOrDefault(found)
     }
 
