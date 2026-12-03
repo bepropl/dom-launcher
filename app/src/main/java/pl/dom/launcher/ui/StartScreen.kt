@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
@@ -112,19 +113,21 @@ fun StartScreen(
     BackHandler(enabled = moving != null) { finishMove() }
 
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
-        val shows = library.showsWithNewEpisodes()
-        // Najwyżej 3 karty w linii (czwarta zasłaniałaby domek), druga linia od czwartej, łącznie max 6.
-        val cards: List<Pair<String, @Composable () -> Unit>> = shows.map { show ->
-            "show-${show.tmdbId}" to @Composable {
+        // Ostatnio oglądany serial na pierwszym miejscu – on dostaje dużą kartę.
+        val shows = library.showsWithNewEpisodes().sortedByDescending { it.watchedAt }
+        // Najwyżej 3 pozycje: jedna duża „Dalej” i dwie mniejsze obok (reszta w Serialach).
+        val cards: List<Pair<String, @Composable (big: Boolean, w: Dp, h: Dp) -> Unit>> = shows.map { show ->
+            "show-${show.tmdbId}" to @Composable { big: Boolean, w: Dp, h: Dp ->
                 WideMediaCard(
                     title = show.name, subtitle = show.cardSubtitle(), imageUrl = show.cardImage(),
                     onClick = { actions.watchShow(show) }, onLongClick = { actions.detail(MediaType.TV, show.tmdbId) },
                     badge = show.cardBadge(),
                     serviceLogo = rememberServiceLogo(show.provider),
+                    width = w, height = h, big = big,
                 )
             }
         } + feeds.embyResume.map { item ->
-            "emby-${item.id}" to @Composable {
+            "emby-${item.id}" to @Composable { big: Boolean, w: Dp, h: Dp ->
                 WideMediaCard(
                     title = item.title,
                     subtitle = listOf("Emby", item.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
@@ -132,23 +135,31 @@ fun StartScreen(
                     onClick = { actions.openEmby() },
                     onLongClick = { actions.menuForEmby(item) },
                     badge = "Kontynuuj", badgeStrong = false, progress = item.progress,
+                    width = w, height = h, big = big,
                 )
             }
         }
         if (cards.isNotEmpty()) {
             val hint = when {
-                cards.size > 6 -> "${shows.size} do obejrzenia · pokazuję 6"
+                cards.size > 3 && shows.isNotEmpty() -> "${shows.size} do obejrzenia · reszta w Serialach"
                 shows.isNotEmpty() -> "${shows.size} do obejrzenia"
                 else -> null
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.padding(start = EdgePadding + 4.dp)) { SectionTitle("Nowe odcinki Waszych seriali", hint) }
-                cards.take(6).chunked(3).forEach { line ->
-                    Row(
-                        Modifier.padding(horizontal = EdgePadding + 4.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        line.forEach { (key, card) -> androidx.compose.runtime.key(key) { card() } }
+                Row(
+                    Modifier.padding(horizontal = EdgePadding + 4.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val (heroKey, hero) = cards.first()
+                    androidx.compose.runtime.key(heroKey) { hero(true, HeroCardWidth, HeroCardHeight) }
+                    val side = cards.drop(1).take(2)
+                    if (side.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            side.forEach { (key, card) ->
+                                androidx.compose.runtime.key(key) { card(false, WideCardWidth, (HeroCardHeight - 12.dp) / 2) }
+                            }
+                        }
                     }
                 }
             }

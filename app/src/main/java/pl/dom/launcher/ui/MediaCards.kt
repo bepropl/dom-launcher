@@ -49,6 +49,9 @@ import coil.compose.AsyncImage
 
 val WideCardWidth = 160.dp
 val WideCardHeight = 90.dp
+/** Duża karta „Dalej” na Starcie. */
+val HeroCardWidth = 320.dp
+val HeroCardHeight = 180.dp
 val PosterWidth = 100.dp
 val PosterHeight = 150.dp
 /** Duże plakaty filmów (zakładka Filmy, dwa rzędy). */
@@ -126,6 +129,8 @@ fun WideMediaCard(
     width: Dp = WideCardWidth,
     height: Dp = WideCardHeight,
     serviceLogo: String? = null,
+    /** Duża karta (Start): większe napisy. */
+    big: Boolean = false,
 ) {
     MediaCardFrame(Modifier.size(width, height), onClick, onLongClick) {
         Box(Modifier.fillMaxSize().background(placeholderColor(title))) {
@@ -144,8 +149,8 @@ fun WideMediaCard(
                     .padding(start = 8.dp, end = if (serviceLogo != null) 38.dp else 8.dp, top = 6.dp, bottom = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-                Text(title, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(subtitle, fontSize = 8.sp, color = Palette.Soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, fontSize = if (big) 16.sp else 11.sp, fontWeight = FontWeight.SemiBold, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, fontSize = if (big) 11.sp else 8.sp, color = Palette.Soft, maxLines = if (big) 2 else 1, overflow = TextOverflow.Ellipsis)
                 if (progress != null) {
                     Spacer(Modifier.height(2.dp))
                     Box(Modifier.fillMaxWidth().height(2.dp).clip(RoundedCornerShape(1.dp)).background(Color.White.copy(alpha = 0.2f))) {
