@@ -88,6 +88,14 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     // Panel zębatki (z prawej, jak w Google TV).
     var showPanel by remember { mutableStateOf(false) }
     var showGuestWifi by remember { mutableStateOf(false) }
+    // Stan NAS-a z Seerr: co 30 s, gdy coś jest zamówione albo się pobiera, inaczej co 5 min.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val busy = app.media.nas.value.values.any { it.requested || it.downloading }
+            kotlinx.coroutines.delay(if (busy) 30_000L else 5 * 60_000L)
+            if (app.media.hasSeerr) runCatching { app.media.refreshNas() }
+        }
+    }
     // Powiadomienie z HA: jedna fala przez domek, potem „oddychanie” raz na minutę, aż otworzycie
     // dzwonek (najdłużej 2 godziny). Na czarnym ekranie domek i tak się nie rysuje.
     var houseWave by remember { mutableStateOf(0) }
@@ -309,7 +317,10 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                 breathEvery = settings?.breathEvery ?: 60,
                 mode = settings?.houseMode ?: HouseMode.FULL,
                 showHouse = idle || (tab == TAB_START && !showSettings && !showAllApps),
-                layout = if (idle) Triple(drift.x, 0.14f + drift.y, 2.1f) else Triple(0.5f, 0.12f, 2.0f),
+                // Wielkość z ustawień; mniejszy domek idzie też trochę w górę, na środek wolnego miejsca.
+                layout = if (idle) Triple(drift.x, 0.14f + drift.y, 2.1f) else HouseSize.multiplier(settings?.houseSize ?: 3).let { m ->
+                    Triple(0.5f, 0.15f + (1f - m) * 0.25f, 2.0f * m)
+                },
             )
         }
 
@@ -441,7 +452,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             }
         }
 
-        menu?.let { request -> ActionMenu(request, onDismiss = { menu = null }) }
+        menu?.let { request -> androidx.compose.runtime.key(request) { ActionMenu(request, onDismiss = { menu = null }) } }
         SidePanel(
             visible = showNotifications,
             title = "Powiadomienia",

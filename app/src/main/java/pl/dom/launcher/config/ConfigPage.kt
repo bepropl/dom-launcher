@@ -222,6 +222,15 @@ internal const val CONFIG_PAGE = """<!doctype html>
         <div class="row"><button class="small" type="button" data-check="emby">Sprawdź połączenie</button><span class="hint" id="chk-emby" style="margin:0"></span></div>
       </div>
       <div class="card">
+        <h2>Seerr (zamawianie na NAS)</h2>
+        <label for="seerrUrl">Adres</label>
+        <input id="seerrUrl" placeholder="http://192.168.1.20:5055" autocomplete="off" inputmode="url">
+        <label for="seerr_key">Klucz API <span class="tag" id="has_seerr_key"></span></label>
+        <input id="seerr_key" type="password" autocomplete="off" placeholder="Wklej klucz (puste = bez zmian)">
+        <p class="hint">Seerr → Ustawienia → Ogólne → Klucz API. Z nim propozycje i wyszukiwanie w Filmach i Serialach biorą się z Seerr, a na telewizorze pojawia się „Pobierz na NAS”.</p>
+        <div class="row"><button class="small" type="button" data-check="seerr">Sprawdź połączenie</button><span class="hint" id="chk-seerr" style="margin:0"></span></div>
+      </div>
+      <div class="card">
         <h2>TMDB (seriale i filmy)</h2>
         <label for="tmdb_key">Klucz API lub token odczytu <span class="tag" id="has_tmdb_key"></span></label>
         <input id="tmdb_key" type="password" autocomplete="off" placeholder="Wklej klucz (puste = bez zmian)">
@@ -446,6 +455,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
       list.appendChild(statusRow(haOk, "Home Assistant", s.ha.message, s.ha.status === "untrusted" ? "home" : "links"));
       list.appendChild(statusRow(s.tmdb.ok, "TMDB (seriale i filmy)", s.tmdb.message, "links"));
       list.appendChild(statusRow(s.emby.ok, "Emby (NAS)", s.emby.message, "links"));
+      list.appendChild(statusRow(s.seerr.ok, "Seerr", s.seerr.message, "links"));
       list.appendChild(statusRow(s.providers > 0, "Serwisy streamingowe", s.providers > 0 ? ("Zaznaczone: " + s.providers) : "Zaznacz swoje serwisy", "watch"));
       if (s.update) list.appendChild(statusRow(null, "Aktualizacja", s.update));
       el("counts").textContent = "Obserwowane seriale: " + s.shows + " · Do obejrzenia: " + s.watchlist + " · Wersja " + s.version;
@@ -675,13 +685,14 @@ internal const val CONFIG_PAGE = """<!doctype html>
   function saveField(body, okText) { return api("/api/save", body).then(function () { toast(okText || "Zapisano ✓"); return loadState(); }).catch(fail); }
   el("haUrl").onchange = function () { saveField({ haUrl: el("haUrl").value.trim() }, "Zapisano adres – łączę…"); haPolls = 0; };
   el("embyUrl").onchange = function () { saveField({ embyUrl: el("embyUrl").value.trim() }); };
+  el("seerrUrl").onchange = function () { saveField({ seerrUrl: el("seerrUrl").value.trim() }); };
   function saveGuest() {
     saveField({ guest: { ssid: el("guestSsid").value.trim(), security: el("guestSecurity").value, hidden: el("guestHidden").checked } });
   }
   el("guestSsid").onchange = saveGuest;
   el("guestSecurity").onchange = saveGuest;
   el("guestHidden").onchange = saveGuest;
-  ["ha_token", "emby_key", "tmdb_key", "guest_wifi"].forEach(function (name) {
+  ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key"].forEach(function (name) {
     el(name).onchange = function () {
       var v = el(name).value.trim();
       if (!v) return;
@@ -813,7 +824,8 @@ internal const val CONFIG_PAGE = """<!doctype html>
       state = s;
       el("haUrl").value = s.haUrl || "";
       el("embyUrl").value = s.embyUrl || "";
-      ["ha_token", "emby_key", "tmdb_key", "guest_wifi"].forEach(function (name) { el("has_" + name).textContent = s.secrets[name] ? "zapisany ✓" : ""; });
+      el("seerrUrl").value = s.seerrUrl || "";
+      ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key"].forEach(function (name) { el("has_" + name).textContent = s.secrets[name] ? "zapisany ✓" : ""; });
       el("guestSsid").value = s.guest.ssid || "";
       el("guestSecurity").value = s.guest.security || "WPA";
       el("guestHidden").checked = !!s.guest.hidden;

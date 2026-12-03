@@ -30,6 +30,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.collectAsState
+import pl.dom.launcher.media.nasKey
+import pl.dom.launcher.LauncherApp
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -171,6 +174,8 @@ fun StartScreen(
             )
         }
 
+        ReadyRow(library, actions)
+
         // Środek ekranu zostaje pusty – tu widać domek.
         Spacer(Modifier.weight(1f))
 
@@ -223,6 +228,50 @@ fun StartScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Wszystkie", fontSize = 11.sp, color = Palette.Text)
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * „Gotowe do oglądania”: świeżo pobrane na NAS (7 dni) i tytuły z listy, które właśnie pojawiły się
+ * w Waszym serwisie. Najwyżej 3, od najnowszego; gdy nic nowego nie ma – rzędu nie ma.
+ */
+@Composable
+private fun ReadyRow(library: Library, actions: MediaActions) {
+    val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
+    val fromNas by app.media.recentNas.collectAsState()
+    val nasKeys = fromNas.map { nasKey(it.type, it.tmdbId) }.toSet()
+    val fromServices = library.toWatch().filter { it.ready && it.isNew && nasKey(it.type, it.tmdbId) !in nasKeys }
+    data class Entry(val key: String, val type: MediaType, val id: Int, val title: String, val image: String?, val badge: String, val sortAt: Long, val provider: String?)
+    val all = (
+        fromNas.map { m ->
+            val at = app.media.nas.value[nasKey(m.type, m.tmdbId)]?.addedAt ?: 0L
+            Entry("nas-${m.type}-${m.tmdbId}", m.type, m.tmdbId, m.title, TmdbImages.backdrop(m.backdropPath) ?: TmdbImages.poster(m.posterPath), "Nowe na NAS", at, null)
+        } + fromServices.map { t ->
+            Entry("svc-${t.type}-${t.tmdbId}", t.type, t.tmdbId, t.title, TmdbImages.backdrop(t.backdropPath) ?: TmdbImages.poster(t.posterPath), "Nowe na ${t.provider}", t.newSince, t.provider)
+        }
+    ).sortedByDescending { it.sortAt }
+    if (all.isEmpty()) return
+    val hint = if (all.size > 3) "i ${all.size - 3} więcej" else null
+    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.padding(start = EdgePadding + 4.dp)) { SectionTitle("Gotowe do oglądania", hint) }
+        Row(
+            Modifier.padding(horizontal = EdgePadding + 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            all.take(3).forEach { e ->
+                androidx.compose.runtime.key(e.key) {
+                    WideMediaCard(
+                        title = e.title,
+                        subtitle = if (e.type == MediaType.MOVIE) "Film" else "Serial",
+                        imageUrl = e.image,
+                        onClick = { actions.detail(e.type, e.id) },
+                        onLongClick = { actions.detail(e.type, e.id) },
+                        badge = e.badge,
+                        serviceLogo = rememberServiceLogo(e.provider),
+                    )
                 }
             }
         }

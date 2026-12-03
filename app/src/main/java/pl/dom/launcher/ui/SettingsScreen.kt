@@ -184,6 +184,15 @@ fun SettingsScreen(settings: LauncherSettings?) {
                     }
                 }
             }
+            val size = settings?.houseSize ?: 3
+            Text("Wielkość domku: $size z 5 (3 – domyślna)", fontSize = 10.sp, color = Palette.Soft)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (1..5).forEach { l ->
+                    Button(onClick = { scope.launch { app.settings.setHouseSize(l) } }) {
+                        Text(if (l == size) "✓ $l" else "$l", fontSize = 11.sp)
+                    }
+                }
+            }
             val level = settings?.houseBrightness ?: 3
             Text("Jasność domku: $level z 5", fontSize = 10.sp, color = Palette.Soft)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -26,6 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import pl.dom.launcher.LauncherApp
+import pl.dom.launcher.media.MediaType
+import pl.dom.launcher.media.nasKey
+import pl.dom.launcher.media.NasState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -174,6 +177,8 @@ fun PosterCard(
     height: Dp = PosterHeight,
     labelStrong: Boolean = false,
     serviceLogo: String? = null,
+    /** Stan na NAS-ie (Seerr): znaczek „NAS”, „Zamówione”, pasek pobierania. */
+    nas: NasState? = null,
 ) {
     MediaCardFrame(Modifier.size(width, height), onClick, onLongClick) {
         Box(Modifier.fillMaxSize().background(placeholderColor(title))) {
@@ -185,10 +190,39 @@ fun PosterCard(
                     modifier = Modifier.align(Alignment.BottomStart).padding(6.dp), maxLines = 3,
                 )
             }
-            if (label != null) Badge(label, strong = labelStrong, modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
-            if (serviceLogo != null) ServiceLogo(serviceLogo, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+            // Pobieranie/zamówienie ważniejsze niż zwykły napis.
+            val shownLabel = if (nas != null && !nas.available) nas.label else label
+            if (shownLabel != null) Badge(shownLabel, strong = labelStrong && shownLabel == label, modifier = Modifier.align(Alignment.TopStart).padding(4.dp))
+            when {
+                nas?.available == true -> NasMark(Modifier.align(Alignment.BottomEnd).padding(4.dp))
+                serviceLogo != null -> ServiceLogo(serviceLogo, Modifier.align(Alignment.BottomEnd).padding(4.dp))
+            }
+            nas?.takeIf { it.downloading }?.progress?.let { p ->
+                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.6f))) {
+                    Box(Modifier.fillMaxWidth(p.coerceIn(0.02f, 1f)).fillMaxHeight().background(Palette.Amber))
+                }
+            }
         }
     }
+}
+
+/** Znaczek „NAS” w rogu plakatu – tytuł jest już w Emby. */
+@Composable
+private fun NasMark(modifier: Modifier = Modifier) {
+    Box(
+        modifier.shadow(3.dp, RoundedCornerShape(6.dp)).size(30.dp, 24.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Amber),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("NAS", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+    }
+}
+
+/** Stan tytułu na NAS-ie (Seerr) – odświeża się sam. */
+@Composable
+fun rememberNas(type: MediaType, tmdbId: Int): NasState? {
+    val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
+    val states by app.media.nas.collectAsState()
+    return states[nasKey(type, tmdbId)]
 }
 
 /** Mały poziomy kafelek z miniaturą (np. „Czekacie na nowe odcinki”). */

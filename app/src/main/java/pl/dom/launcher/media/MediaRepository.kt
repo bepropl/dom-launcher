@@ -141,17 +141,34 @@ class MediaRepository(
                 // Lista „Do obejrzenia”: przy starcie launchera i potem raz na 24 h.
                 runCatching { checkAvailability(s.providers) }
                 runCatching { updateLibraryPosters() }
-                if (s.providers.isEmpty()) {
+                val seerrClient = seerr(s.seerrUrl)
+                if (s.providers.isEmpty() && seerrClient == null) {
                     problems += "Zaznacz swoje serwisy streamingowe na stronie konfiguracji w telefonie."
                 } else {
-                    movies = roundRobin(s.providers.map { p -> runCatching { tmdb.discover(MediaType.MOVIE, p) }.getOrDefault(emptyList()) })
-                    shows = roundRobin(s.providers.map { p -> runCatching { tmdb.discover(MediaType.TV, p) }.getOrDefault(emptyList()) })
+                    // Z TMDB: popularne w Waszych serwisach (z nazwą serwisu do logo na karcie).
+                    val tmdbMovies = roundRobin(s.providers.map { p -> runCatching { tmdb.discover(MediaType.MOVIE, p) }.getOrDefault(emptyList()) })
+                    val tmdbShows = roundRobin(s.providers.map { p -> runCatching { tmdb.discover(MediaType.TV, p) }.getOrDefault(emptyList()) })
+                    // Z Seerr: wszystko popularne (z NAS-em każdy tytuł da się obejrzeć); serwis dopisany, jeśli go znamy.
+                    fun fromSeerr(type: MediaType, known: List<MediaItem>): List<MediaItem>? {
+                        val client = seerrClient ?: return null
+                        val providerOf = known.associate { it.tmdbId to it.provider }
+                        val pages = (1..3).flatMap { page -> runCatching { client.discover(type, page, Tmdb.MIN_DATE) }.getOrDefault(emptyList()) }
+                        if (pages.isEmpty()) {
+                            problems += "Seerr nie odpowiada – propozycje z TMDB."
+                            return null
+                        }
+                        val states = pages.mapNotNull { (item, st) -> st?.let { nasKey(item.type, item.tmdbId) to it } }
+                        if (states.isNotEmpty()) _nas.value = _nas.value + states
+                        return pages.map { (item, _) -> item.copy(provider = providerOf[item.tmdbId]) }.distinctBy { it.tmdbId }
+                    }
+                    movies = fromSeerr(MediaType.MOVIE, tmdbMovies) ?: tmdbMovies
+                    shows = fromSeerr(MediaType.TV, tmdbShows) ?: tmdbShows
                     // Polskie okładki tam, gdzie TMDB je ma.
                     movies = runCatching { polish.apply(movies) }.getOrDefault(movies)
                     shows = runCatching { polish.apply(shows) }.getOrDefault(shows)
-                    becauseMovies = runCatching { because(MediaType.MOVIE, s.providers) }.getOrNull()
+                    if (s.providers.isNotEmpty()) becauseMovies = runCatching { because(MediaType.MOVIE, s.providers) }.getOrNull()
                         ?.let { b -> b.copy(items = runCatching { polish.apply(b.items) }.getOrDefault(b.items)) }
-                    becauseShows = runCatching { because(MediaType.TV, s.providers) }.getOrNull()
+                    if (s.providers.isNotEmpty()) becauseShows = runCatching { because(MediaType.TV, s.providers) }.getOrNull()
                         ?.let { b -> b.copy(items = runCatching { polish.apply(b.items) }.getOrDefault(b.items)) }
                     if (movies.isEmpty() && shows.isEmpty()) problems += "TMDB nie odpowiada – sprawdź klucz i połączenie."
                 }
@@ -172,10 +189,18 @@ class MediaRepository(
         lastShowsAt = lastRefreshAt
         result.problems.forEach { pl.dom.launcher.util.ErrorLog.add("Seriale i filmy", it) }
         _feeds.value = result
+        runCatching { refreshNas() }
     }
 
     suspend fun search(text: String): List<MediaItem> = withContext(Dispatchers.IO) {
-        val found = tmdb.search(text)
+        // Z Seerr (od razu ze stanem NAS), a gdy nie działa – z TMDB.
+        val fromSeerr = seerr(settings.current().seerrUrl)?.let { client ->
+            runCatching { client.search(text) }.getOrNull()?.also { list ->
+                val states = list.mapNotNull { (item, st) -> st?.let { nasKey(item.type, item.tmdbId) to it } }
+                if (states.isNotEmpty()) _nas.value = _nas.value + states
+            }?.map { it.first }
+        }
+        val found = fromSeerr?.takeIf { it.isNotEmpty() } ?: tmdb.search(text)
         runCatching { polish.apply(found) }.getOrDefault(found)
     }
 
@@ -456,6 +481,78 @@ class MediaRepository(
     }
 
     @Volatile private var embyClient: Pair<String, Emby>? = null
+    @Volatile private var seerrClient: Pair<String, Seerr>? = null
+
+    private fun seerr(url: String): Seerr? {
+        val key = secrets.get(SecretStore.SEERR_KEY)
+        if (url.isBlank() || key.isNullOrBlank()) return null
+        val id = "$url|$key"
+        seerrClient?.let { (cachedId, client) -> if (cachedId == id) return client }
+        return Seerr(url, key).also { seerrClient = id to it }
+    }
+
+    // ---------- Seerr / NAS ----------
+
+    private val _nas = MutableStateFlow<Map<String, NasState>>(emptyMap())
+    /** Stan tytułów na NAS-ie (klucz [nasKey]): zamówione, pobierane, dostępne. */
+    val nas: StateFlow<Map<String, NasState>> = _nas.asStateFlow()
+
+    private val _recentNas = MutableStateFlow<List<MediaItem>>(emptyList())
+    /** Świeżo pobrane na NAS (ostatnie 7 dni), od najnowszego – rząd „Gotowe do oglądania”. */
+    val recentNas: StateFlow<List<MediaItem>> = _recentNas.asStateFlow()
+    private val recentCache = HashMap<String, MediaItem>()
+
+    val hasSeerr: Boolean get() = !secrets.get(SecretStore.SEERR_KEY).isNullOrBlank()
+
+    /** Odświeża stany z Seerr (co kilka minut, częściej gdy coś się pobiera). */
+    suspend fun refreshNas() = withContext(Dispatchers.IO) {
+        val client = seerr(settings.current().seerrUrl) ?: run { _nas.value = emptyMap(); _recentNas.value = emptyList(); return@withContext }
+        val states = runCatching { client.states() }
+            .onFailure { pl.dom.launcher.util.ErrorLog.add("Seerr", "Nie mogę pobrać stanu NAS: ${it.message}") }
+            .getOrNull() ?: return@withContext
+        _nas.value = states
+        val weekAgo = System.currentTimeMillis() - 7 * 24 * 3600_000L
+        val watched = library.state.value.history.map { nasKey(it.type, it.tmdbId) }.toSet()
+        val fresh = states.entries
+            .filter { it.value.status == 5 && it.value.addedAt > weekAgo && it.key !in watched }
+            .sortedByDescending { it.value.addedAt }
+            .take(12)
+        _recentNas.value = fresh.mapNotNull { (key, _) ->
+            recentCache[key] ?: runCatching {
+                val (t, id) = key.split(':')
+                val item = tmdb.basic(MediaType.valueOf(t), id.toInt())
+                runCatching { polish.apply(listOf(item)).first() }.getOrDefault(item)
+            }.getOrNull()?.also { recentCache[key] = it }
+        }
+    }
+
+    /** Stan jednego tytułu i jego sezonów (do podglądu). */
+    suspend fun nasDetails(type: MediaType, tmdbId: Int): Pair<NasState?, Map<Int, Int>>? = withContext(Dispatchers.IO) {
+        val client = seerr(settings.current().seerrUrl) ?: return@withContext null
+        runCatching { client.details(type, tmdbId) }.getOrNull()
+    }
+
+    /** Zamówienie na NAS (Seerr akceptuje samo); tytuł trafia też do „Do obejrzenia”. Null = OK, inaczej opis błędu. */
+    suspend fun requestNas(type: MediaType, tmdbId: Int, seasons: List<Int>? = null): String? {
+        val client = seerr(settings.current().seerrUrl) ?: return "Seerr nie jest skonfigurowany – wpisz adres i klucz na stronie w telefonie."
+        val error = withContext(Dispatchers.IO) { runCatching { client.request(type, tmdbId, seasons) }.exceptionOrNull() }
+        if (error != null) {
+            pl.dom.launcher.util.ErrorLog.add("Seerr", "Zamówienie nie przeszło: ${error.message}")
+            return "Nie udało się zamówić: ${error.message}"
+        }
+        val lib = library.state.value
+        if (!lib.isOnWatchlist(type, tmdbId) && !(type == MediaType.TV && lib.isFollowed(tmdbId))) {
+            runCatching { addToWatchlist(type, tmdbId) }
+        }
+        _nas.value = _nas.value + (nasKey(type, tmdbId) to NasState(2))
+        runCatching { refreshNas() }
+        return null
+    }
+
+    suspend fun testSeerr(): String? = withContext(Dispatchers.IO) {
+        val client = seerr(settings.current().seerrUrl) ?: return@withContext "Wpisz adres i klucz API"
+        runCatching { client.version() }.fold({ null }, { "Brak połączenia: ${it.message}" })
+    }
 
     private fun emby(url: String): Emby? {
         val key = secrets.get(SecretStore.EMBY_KEY)

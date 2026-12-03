@@ -43,6 +43,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.collectAsState
+import pl.dom.launcher.media.nasKey
+import pl.dom.launcher.LauncherApp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -149,12 +152,15 @@ fun WatchlistScreen(library: Library, feeds: Feeds, actions: MediaActions) {
         if (next.isEmpty() && feeds.embyResume.isEmpty()) EmptyNote("Nic nie czeka. Obserwuj seriale w zakładce Seriale albo na stronie w telefonie.")
 
         val toWatch = library.toWatch()
-        val ready = toWatch.filter { it.ready }.sortedWith(compareByDescending<ToWatch> { it.isNew }.thenByDescending { it.newSince }.thenByDescending { it.addedAt })
-        val upcoming = toWatch.filterNot { it.ready }.sortedWith(
+        // Na NAS-ie (Seerr) też znaczy „gotowe”.
+        val nasStates by LauncherApp.from(androidx.compose.ui.platform.LocalContext.current).media.nas.collectAsState()
+        fun ToWatch.readyHere() = ready || nasStates[nasKey(type, tmdbId)]?.available == true
+        val ready = toWatch.filter { it.readyHere() }.sortedWith(compareByDescending<ToWatch> { it.isNew }.thenByDescending { it.newSince }.thenByDescending { it.addedAt })
+        val upcoming = toWatch.filterNot { it.readyHere() }.sortedWith(
             compareBy<ToWatch> { it.released }.thenBy { it.releaseDate ?: "9999" }.thenBy { it.title.lowercase() },
         )
         if (ready.isNotEmpty()) {
-            MediaRow("Gotowe do oglądania", "Niezaczęte, już w Waszych serwisach · OK – szczegóły") {
+            MediaRow("Gotowe do oglądania", "Niezaczęte, w Waszych serwisach albo na NAS-ie · OK – szczegóły") {
                 items(ready, key = { "r-${it.type}-${it.tmdbId}" }) { entry -> ToWatchPoster(entry, actions) }
             }
         }
@@ -290,7 +296,7 @@ fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, libr
         Problems(feeds)
         val movies = feeds.movies.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
         if (movies.isNotEmpty()) {
-            MediaGrid("Polecane w Waszych serwisach", "OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 2, cellHeight = BigPosterHeight) {
+            MediaGrid(if (hasSeerr()) "Popularne filmy" else "Polecane w Waszych serwisach", "OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 2, cellHeight = BigPosterHeight) {
                 gridItems(movies, key = { "m-${it.tmdbId}" }) { item ->
                     TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight)
                 }
@@ -325,7 +331,7 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
         SearchSection(MediaType.TV, actions, searchReset)
         Problems(feeds)
         if (feeds.shows.isNotEmpty()) {
-            MediaGrid("Popularne w Waszych serwisach", "OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 3, cellHeight = PosterHeight) {
+            MediaGrid(if (hasSeerr()) "Popularne seriale" else "Popularne w Waszych serwisach", "OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 3, cellHeight = PosterHeight) {
                 gridItems(feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, key = { "s-${it.tmdbId}" }) { item -> TmdbPoster(item, actions) }
             }
         } else if (feeds.loading) {
@@ -368,7 +374,10 @@ private fun ToWatchPoster(entry: ToWatch, actions: MediaActions) {
     val kind = if (entry.type == MediaType.MOVIE) "Film" else "Serial"
     // W Waszym serwisie: ikona aplikacji w rogu zamiast nazwy serwisu.
     val service = if (entry.ready) rememberServiceLogo(entry.provider) else null
+    val nas = rememberNas(entry.type, entry.tmdbId)
+    val nasNew = nas?.available == true && System.currentTimeMillis() - nas.addedAt < 4 * 24 * 3600_000L
     val (label, strong) = when {
+        nas?.available == true -> (if (nasNew) "Nowe na NAS" else kind) to nasNew
         entry.ready && entry.isNew -> (if (service != null) "Nowe" else "Nowe na ${entry.provider}") to true
         entry.ready -> (if (service != null) kind else listOfNotNull(kind, entry.provider).joinToString(" · ")) to false
         !entry.released -> (
@@ -380,6 +389,7 @@ private fun ToWatchPoster(entry: ToWatch, actions: MediaActions) {
     }
     PosterCard(
         serviceLogo = service,
+        nas = nas,
         title = entry.title,
         label = label,
         labelStrong = strong,
@@ -392,11 +402,13 @@ private fun ToWatchPoster(entry: ToWatch, actions: MediaActions) {
 @Composable
 private fun TmdbPoster(item: MediaItem, actions: MediaActions, width: Dp = PosterWidth, height: Dp = PosterHeight) {
     val service = rememberServiceLogo(item.provider)
+    val nas = rememberNas(item.type, item.tmdbId)
     PosterCard(
+        nas = nas,
         width = width,
         height = height,
         title = item.title,
-        label = item.provider.takeIf { service == null },
+        label = item.provider.takeIf { service == null && nas?.available != true },
         serviceLogo = service,
         imageUrl = TmdbImages.poster(item.posterPath),
         onClick = { actions.detail(item.type, item.tmdbId) },
@@ -445,3 +457,7 @@ private fun Hero(item: MediaItem, actions: MediaActions) {
         }
     }
 }
+
+/** Czy propozycje idą z Seerr (wtedy wszystko popularne, nie tylko z Waszych serwisów). */
+@Composable
+private fun hasSeerr(): Boolean = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current).media.hasSeerr

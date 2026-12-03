@@ -113,6 +113,9 @@ class Tmdb(private val key: () -> String?) {
         )
     }
 
+    /** Sam tytuł, plakat i rok (np. do rzędu „Gotowe do oglądania”). */
+    fun basic(type: MediaType, id: Int): MediaItem = parseItem(get(if (type == MediaType.MOVIE) "/movie/$id" else "/tv/$id"), type)
+
     /** Premiera filmu w kinach i na VOD (samo zapytanie o daty, do listy „Do obejrzenia”). */
     fun movieRelease(id: Int): ReleaseInfo? = parseRelease(get("/movie/$id/release_dates"))
 

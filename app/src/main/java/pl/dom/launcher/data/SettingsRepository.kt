@@ -27,6 +27,10 @@ data class LauncherSettings(
     val idleMinutes: Int,
     val haUrl: String,
     val embyUrl: String,
+    /** Adres Seerr (zamówienia na NAS). */
+    val seerrUrl: String = "",
+    /** Wielkość domku 1–5 (3 = domyślna). */
+    val houseSize: Int = 3,
     val houseMode: HouseMode,
     /** Serwisy, które macie – Filmy i Seriale pokazują tylko to, co jest w nich dostępne. */
     val providers: List<StreamingProvider>,
@@ -57,6 +61,8 @@ class SettingsRepository(private val context: Context) {
         val idleMinutes = intPreferencesKey("idle_minutes")
         val haUrl = stringPreferencesKey("ha_url")
         val embyUrl = stringPreferencesKey("emby_url")
+        val seerrUrl = stringPreferencesKey("seerr_url")
+        val houseSize = intPreferencesKey("house_size")
         val houseMode = stringPreferencesKey("house_mode")
         val providers = stringPreferencesKey("providers")
         val haConfig = stringPreferencesKey("ha_config")
@@ -84,6 +90,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setHaUrl(url: String) = context.dataStore.edit { it[Keys.haUrl] = url.trim().trimEnd('/') }
+
+    suspend fun setSeerrUrl(url: String) = context.dataStore.edit { it[Keys.seerrUrl] = url.trim().trimEnd('/') }
+
+    suspend fun setHouseSize(level: Int) = context.dataStore.edit { it[Keys.houseSize] = level.coerceIn(1, 5) }
 
     suspend fun setEmbyUrl(url: String) = context.dataStore.edit { it[Keys.embyUrl] = url.trim().trimEnd('/') }
 
@@ -123,6 +133,8 @@ class SettingsRepository(private val context: Context) {
         idleMinutes = this[Keys.idleMinutes] ?: 5,
         haUrl = this[Keys.haUrl].orEmpty(),
         embyUrl = this[Keys.embyUrl].orEmpty(),
+        seerrUrl = this[Keys.seerrUrl].orEmpty(),
+        houseSize = this[Keys.houseSize] ?: 3,
         houseMode = runCatching { HouseMode.valueOf(this[Keys.houseMode] ?: "FULL") }.getOrDefault(HouseMode.FULL),
         providers = this[Keys.providers].orEmpty().split('|').mapNotNull { entry ->
             val id = entry.substringBefore(':').toIntOrNull() ?: return@mapNotNull null

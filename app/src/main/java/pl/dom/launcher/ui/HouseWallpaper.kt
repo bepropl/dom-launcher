@@ -146,6 +146,17 @@ private class FramePacer {
 }
 
 /** Poziomy jasności domku (ustawienia launchera). */
+/** Wielkość domku na Starcie (1–5, 3 = domyślna). */
+object HouseSize {
+    fun multiplier(level: Int): Float = when (level.coerceIn(1, 5)) {
+        1 -> 0.75f
+        2 -> 0.87f
+        3 -> 1.0f
+        4 -> 1.1f
+        else -> 1.2f
+    }
+}
+
 object HouseBrightness {
     fun multiplier(level: Int): Float = when (level.coerceIn(1, 5)) {
         1 -> 0.7f

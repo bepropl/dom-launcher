@@ -149,6 +149,13 @@ private fun DetailContent(
     val item = d.item
     val followed = library.shows.firstOrNull { it.tmdbId == item.tmdbId }
     val onList = library.isOnWatchlist(item.type, item.tmdbId)
+    // NAS (Seerr): stan na żywo z mapy + przy otwarciu dokładny stan sezonów.
+    val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
+    val nasLive = rememberNas(item.type, item.tmdbId)
+    val nasInfo by produceState<Pair<pl.dom.launcher.media.NasState?, Map<Int, Int>>?>(null, item.tmdbId, nasLive?.status) {
+        value = app.media.nasDetails(item.type, item.tmdbId)
+    }
+    val nas = nasLive ?: nasInfo?.first
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 48.dp, bottom = 24.dp),
@@ -157,7 +164,11 @@ private fun DetailContent(
         // Kolejność jak w Netflixie: tytuł i informacje, od razu pod nimi przyciski, niżej pełny opis.
         // Dzięki temu kursor na „Oglądaj” nie przewija ekranu i tytuł zawsze jest widoczny.
         Column(Modifier.padding(start = EdgePadding + 8.dp).fillMaxWidth(0.62f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item.provider?.let { Text("W serwisie $it", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Palette.Amber) }
+            val where = listOfNotNull(
+                if (nas?.available == true) (if (nas.status == 4) "Częściowo na NAS-ie" else "Na NAS-ie") else null,
+                item.provider?.let { "W serwisie $it" },
+            )
+            if (where.isNotEmpty()) Text(where.joinToString("  ·  "), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Palette.Amber)
             Text(item.title, fontSize = 30.sp, fontWeight = FontWeight.Medium, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = listOfNotNull(
                 item.year,
@@ -192,8 +203,37 @@ private fun DetailContent(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp, start = EdgePadding + 8.dp)) {
-            Button(onClick = { actions.watch(item.provider, item.title, followed) }, modifier = Modifier.focusRequester(mainButton)) {
-                Text(item.provider?.let { "▶  Oglądaj w $it" } ?: "▶  Oglądaj", fontSize = 11.sp)
+            if (nas?.available == true) {
+                // Na NAS-ie: najpierw Emby, serwis jako druga opcja.
+                Button(onClick = { actions.watchOnNas() }, modifier = Modifier.focusRequester(mainButton)) {
+                    Text("▶  Oglądaj w Emby", fontSize = 11.sp)
+                }
+                item.provider?.let { p -> OutlinedButton(onClick = { actions.watch(p, item.title, followed) }) { Text("W $p", fontSize = 11.sp) } }
+            } else {
+                Button(onClick = { actions.watch(item.provider, item.title, followed) }, modifier = Modifier.focusRequester(mainButton)) {
+                    Text(item.provider?.let { "▶  Oglądaj w $it" } ?: "▶  Oglądaj", fontSize = 11.sp)
+                }
+            }
+            if (app.media.hasSeerr && nas?.status != 5) {
+                OutlinedButton(onClick = {
+                    when {
+                        nas == null || nas.status == 4 -> actions.askNasRequest(
+                            item.type, item.tmdbId, item.title,
+                            seasons = d.seasons.keys.sorted(), seasonStatus = nasInfo?.second ?: emptyMap(),
+                        )
+                        nas.downloading -> actions.say("Pobieram na NAS – ${nas.label ?: ""}")
+                        else -> actions.say("Już zamówione – Seerr szuka i pobiera, pojawi się na NAS-ie")
+                    }
+                }) {
+                    Text(
+                        when {
+                            nas == null -> "Pobierz na NAS"
+                            nas.status == 4 -> "Pobierz resztę na NAS"
+                            else -> nas.label ?: "Zamówione"
+                        },
+                        fontSize = 11.sp,
+                    )
+                }
             }
             if (d.trailerKey != null) OutlinedButton(onClick = onTrailer) { Text("Zwiastun", fontSize = 11.sp) }
             // Przyciski zawsze w tym samym miejscu – zmienia się tylko napis, więc kursor nie ginie.

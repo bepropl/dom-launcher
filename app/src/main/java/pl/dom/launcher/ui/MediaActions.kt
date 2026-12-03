@@ -79,6 +79,52 @@ class MediaActions(
         if (!justOpenedMenu()) launchEmby()
     }
 
+    /** Krótki komunikat na dole ekranu. */
+    fun say(message: String) = toast(message)
+
+    /** „Oglądaj w Emby” – tytuł jest na NAS-ie. */
+    fun watchOnNas() {
+        if (!justOpenedMenu()) launchEmby()
+    }
+
+    /**
+     * „Pobierz na NAS”: zawsze pyta jeszcze raz (na pilocie łatwo kliknąć przypadkiem).
+     * Przy serialu to samo okno służy do wyboru sezonów.
+     * [seasons] – numery sezonów serialu, [seasonStatus] – stan sezonów w Seerr (5 = jest, 2/3 = zamówiony).
+     */
+    fun askNasRequest(type: MediaType, tmdbId: Int, title: String, seasons: List<Int> = emptyList(), seasonStatus: Map<Int, Int> = emptyMap()) {
+        if (justOpenedMenu()) return
+        if (!media.hasSeerr) {
+            toast("Najpierw wpisz adres i klucz Seerr na stronie w telefonie (Połączenia)")
+            return
+        }
+        val actions = if (type == MediaType.MOVIE) {
+            listOf(
+                MenuAction("Tak, pobierz") { requestNas(type, tmdbId, title, null) },
+                MenuAction("Anuluj") {},
+            )
+        } else {
+            val missing = seasons.filter { (seasonStatus[it] ?: 1) !in setOf(2, 3, 4, 5) }
+            buildList {
+                if (missing.size > 1 || (missing.size == 1 && seasons.size == 1)) {
+                    add(MenuAction(if (missing.size == seasons.size) "Wszystkie sezony" else "Wszystkie brakujące sezony (${missing.size})") {
+                        requestNas(type, tmdbId, title, if (missing.size == seasons.size) null else missing)
+                    })
+                }
+                missing.forEach { n -> add(MenuAction("Tylko $n. sezon") { requestNas(type, tmdbId, title, listOf(n)) }) }
+                if (missing.isEmpty()) add(MenuAction("Wszystkie sezony są już na NAS-ie albo zamówione") {})
+                add(MenuAction("Anuluj") {})
+            }
+        }
+        showMenu(MenuRequest("Pobrać „$title” na NAS?", actions))
+    }
+
+    private fun requestNas(type: MediaType, tmdbId: Int, title: String, seasons: List<Int>?) {
+        run("Zamówiono „$title” – pojawi się na NAS-ie po pobraniu") {
+            media.requestNas(type, tmdbId, seasons)?.let { throw IllegalStateException(it) }
+        }
+    }
+
     /** Wyszukiwanie w zakładkach Filmy / Seriale (tylko dany rodzaj). */
     suspend fun search(text: String, type: MediaType): List<MediaItem> =
         media.search(text).filter { it.type == type }
@@ -194,6 +240,17 @@ class MediaActions(
         if (emby != null) app.apps.launch(emby.packageName) else toast("Nie znalazłem aplikacji Emby na telewizorze")
     }
 
+    /** Z menu karty: przy serialu najpierw pobiera listę sezonów. */
+    private fun askNasRequestFor(type: MediaType, tmdbId: Int, title: String) {
+        if (type == MediaType.MOVIE) { askNasRequest(type, tmdbId, title); return }
+        scope.launch {
+            val seasons = runCatching { media.details(type, tmdbId).seasons.keys.sorted() }.getOrDefault(emptyList())
+            val status = media.nasDetails(type, tmdbId)?.second ?: emptyMap()
+            menuOpenedAt = 0
+            askNasRequest(type, tmdbId, title, seasons, status)
+        }
+    }
+
     private fun run(done: String, block: suspend () -> Unit) {
         scope.launch {
             runCatching { block() }
@@ -233,7 +290,10 @@ class MediaActions(
             MenuRequest(
                 entry.title,
                 buildList {
+                    val nas = media.nas.value[pl.dom.launcher.media.nasKey(entry.type, entry.tmdbId)]
+                    if (nas?.available == true) add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby() })
                     if (entry.ready) add(MenuAction("Oglądaj w ${entry.provider}") { launchProvider(entry.provider, entry.title) })
+                    if (media.hasSeerr && nas == null && !entry.ready) add(MenuAction("Pobierz na NAS") { menuOpenedAt = 0; askNasRequestFor(entry.type, entry.tmdbId, entry.title) })
                     add(MenuAction("Szczegóły i zwiastun") { openDetail(DetailRequest(entry.type, entry.tmdbId)) })
                     if (entry.type == MediaType.TV) {
                         add(MenuAction("Zaczęliśmy – obejrzane S01E01") {
@@ -264,7 +324,10 @@ class MediaActions(
             MenuRequest(
                 item.title,
                 buildList {
+                    val nas = media.nas.value[pl.dom.launcher.media.nasKey(item.type, item.tmdbId)]
+                    if (nas?.available == true) add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby() })
                     add(MenuAction(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(item.provider, item.title) })
+                    if (media.hasSeerr && nas == null) add(MenuAction("Pobierz na NAS") { menuOpenedAt = 0; askNasRequestFor(item.type, item.tmdbId, item.title) })
                     if (item.type == MediaType.TV) {
                         add(MenuAction("Obserwuj serial (od początku)") {
                             run("Obserwujecie „${item.title}”") { media.follow(item.tmdbId, caughtUp = false) }
