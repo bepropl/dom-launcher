@@ -49,9 +49,9 @@ import pl.dom.launcher.media.MediaType
 import pl.dom.launcher.media.TmdbImages
 import androidx.compose.foundation.lazy.items
 
-// Kwadratowe kafelki (test): logo serwisu z TMDB albo ikona aplikacji.
-private val AppTileWidth = 64.dp
-private val AppTileHeight = 64.dp
+// Banery aplikacji, trochę mniejsze niż dawniej (110×62).
+private val AppTileWidth = 98.dp
+private val AppTileHeight = 55.dp
 
 @Composable
 fun StartScreen(
@@ -163,7 +163,7 @@ fun StartScreen(
                     if (side.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             side.forEach { (key, card) ->
-                                androidx.compose.runtime.key(key) { card(false, WideCardWidth, (HeroCardHeight - 12.dp) / 2) }
+                                androidx.compose.runtime.key(key) { card(false, 128.dp, (HeroCardHeight - 12.dp) / 2) }
                             }
                         }
                     }
@@ -203,7 +203,6 @@ fun StartScreen(
                 AppCard(
                     app = app,
                     moving = isMoving,
-                    square = true,
                     modifier = Modifier
                         .size(AppTileWidth, AppTileHeight)
                         .then(if (index == 0) Modifier.focusRequester(firstApp) else Modifier)
@@ -251,7 +250,8 @@ private fun ReadyRow(library: Library, actions: MediaActions) {
     val all = (
         fromNas.map { m ->
             val at = app.media.nas.value[nasKey(m.type, m.tmdbId)]?.addedAt ?: 0L
-            Entry("nas-${m.type}-${m.tmdbId}", m.type, m.tmdbId, m.title, TmdbImages.backdrop(m.backdropPath) ?: TmdbImages.poster(m.posterPath), "Nowe na NAS", at, null)
+            val fresh = System.currentTimeMillis() - at < 7 * 24 * 3600_000L
+            Entry("nas-${m.type}-${m.tmdbId}", m.type, m.tmdbId, m.title, TmdbImages.backdrop(m.backdropPath) ?: TmdbImages.poster(m.posterPath), if (fresh) "Nowe na NAS" else "Na NAS", at, null)
         } + fromServices.map { t ->
             Entry("svc-${t.type}-${t.tmdbId}", t.type, t.tmdbId, t.title, TmdbImages.backdrop(t.backdropPath) ?: TmdbImages.poster(t.posterPath), "Nowe na ${t.provider}", t.newSince, t.provider)
         }

@@ -296,9 +296,10 @@ fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, libr
         Problems(feeds)
         val movies = feeds.movies.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
         if (movies.isNotEmpty()) {
-            MediaGrid(if (hasSeerr()) "Popularne filmy" else "Polecane w Waszych serwisach", "OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 2, cellHeight = BigPosterHeight) {
+            val rank = feeds.movies.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
+            MediaGrid("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 2, cellHeight = BigPosterHeight) {
                 gridItems(movies, key = { "m-${it.tmdbId}" }) { item ->
-                    TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight)
+                    TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight, rank = rank[item.tmdbId])
                 }
             }
         } else if (feeds.loading) {
@@ -331,8 +332,9 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
         SearchSection(MediaType.TV, actions, searchReset)
         Problems(feeds)
         if (feeds.shows.isNotEmpty()) {
-            MediaGrid(if (hasSeerr()) "Popularne seriale" else "Popularne w Waszych serwisach", "OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 3, cellHeight = PosterHeight) {
-                gridItems(feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, key = { "s-${it.tmdbId}" }) { item -> TmdbPoster(item, actions) }
+            val rank = feeds.shows.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
+            MediaGrid("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 3, cellHeight = PosterHeight) {
+                gridItems(feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, key = { "s-${it.tmdbId}" }) { item -> TmdbPoster(item, actions, rank = rank[item.tmdbId]) }
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
@@ -400,7 +402,7 @@ private fun ToWatchPoster(entry: ToWatch, actions: MediaActions) {
 }
 
 @Composable
-private fun TmdbPoster(item: MediaItem, actions: MediaActions, width: Dp = PosterWidth, height: Dp = PosterHeight) {
+private fun TmdbPoster(item: MediaItem, actions: MediaActions, width: Dp = PosterWidth, height: Dp = PosterHeight, rank: Int? = null) {
     val service = rememberServiceLogo(item.provider)
     val nas = rememberNas(item.type, item.tmdbId)
     PosterCard(
@@ -408,7 +410,9 @@ private fun TmdbPoster(item: MediaItem, actions: MediaActions, width: Dp = Poste
         width = width,
         height = height,
         title = item.title,
-        label = item.provider.takeIf { service == null && nas?.available != true },
+        // W rankingu: miejsce („#3”); poza nim nazwa serwisu, gdy brak logo.
+        label = rank?.let { "#$it" } ?: item.provider.takeIf { service == null && nas?.available != true },
+        labelStrong = rank != null && rank <= 3,
         serviceLogo = service,
         imageUrl = TmdbImages.poster(item.posterPath),
         onClick = { actions.detail(item.type, item.tmdbId) },
@@ -457,7 +461,3 @@ private fun Hero(item: MediaItem, actions: MediaActions) {
         }
     }
 }
-
-/** Czy propozycje idą z Seerr (wtedy wszystko popularne, nie tylko z Waszych serwisów). */
-@Composable
-private fun hasSeerr(): Boolean = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current).media.hasSeerr

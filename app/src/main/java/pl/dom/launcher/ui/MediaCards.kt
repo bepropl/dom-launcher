@@ -53,8 +53,8 @@ import coil.compose.AsyncImage
 val WideCardWidth = 160.dp
 val WideCardHeight = 90.dp
 /** Duża karta „Dalej” na Starcie. */
-val HeroCardWidth = 320.dp
-val HeroCardHeight = 180.dp
+val HeroCardWidth = 272.dp
+val HeroCardHeight = 153.dp
 val PosterWidth = 100.dp
 val PosterHeight = 150.dp
 /** Duże plakaty filmów (zakładka Filmy, dwa rzędy). */

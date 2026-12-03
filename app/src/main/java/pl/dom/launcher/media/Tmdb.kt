@@ -113,6 +113,13 @@ class Tmdb(private val key: () -> String?) {
         )
     }
 
+    /** Trendy tygodnia (TMDB, cały świat, wszystkie serwisy i kina) – kolejność = miejsce w rankingu. */
+    fun trending(type: MediaType, pages: Int = 2): List<MediaItem> =
+        (1..pages).flatMap { page ->
+            get(if (type == MediaType.MOVIE) "/trending/movie/week" else "/trending/tv/week", mapOf("page" to page.toString()))
+                .optJSONArray("results").mapObjects { parseItem(it, type) }
+        }.distinctBy { it.tmdbId }
+
     /** Sam tytuł, plakat i rok (np. do rzędu „Gotowe do oglądania”). */
     fun basic(type: MediaType, id: Int): MediaItem = parseItem(get(if (type == MediaType.MOVIE) "/movie/$id" else "/tv/$id"), type)
 

@@ -212,8 +212,15 @@ class MediaRepository(
                         if (states.isNotEmpty()) _nas.value = _nas.value + states
                         return pages.map { (item, _) -> item.copy(provider = providerOf[item.tmdbId]) }.distinctBy { it.tmdbId }
                     }
-                    movies = fromSeerr(MediaType.MOVIE, tmdbMovies)?.let { withProviders(it, s.providers) } ?: tmdbMovies
-                    shows = fromSeerr(MediaType.TV, tmdbShows)?.let { withProviders(it, s.providers) } ?: tmdbShows
+                    // „Na topie w tym tygodniu”: trendy tygodnia z TMDB (ze wszystkich serwisów), z logo Waszego serwisu.
+                    // Gdy trendy nie przyjdą – popularne z Seerr, a na końcu popularne w Waszych serwisach.
+                    fun ranked(type: MediaType, known: List<MediaItem>): List<MediaItem>? {
+                        val providerOf = known.associate { it.tmdbId to it.provider }
+                        return runCatching { tmdb.trending(type) }.getOrNull()?.takeIf { it.isNotEmpty() }
+                            ?.map { it.copy(provider = providerOf[it.tmdbId]) }
+                    }
+                    movies = (ranked(MediaType.MOVIE, tmdbMovies) ?: fromSeerr(MediaType.MOVIE, tmdbMovies))?.let { withProviders(it, s.providers) } ?: tmdbMovies
+                    shows = (ranked(MediaType.TV, tmdbShows) ?: fromSeerr(MediaType.TV, tmdbShows))?.let { withProviders(it, s.providers) } ?: tmdbShows
                     // Polskie okładki tam, gdzie TMDB je ma.
                     movies = runCatching { polish.apply(movies) }.getOrDefault(movies)
                     shows = runCatching { polish.apply(shows) }.getOrDefault(shows)
@@ -550,7 +557,7 @@ class MediaRepository(
     val nas: StateFlow<Map<String, NasState>> = _nas.asStateFlow()
 
     private val _recentNas = MutableStateFlow<List<MediaItem>>(emptyList())
-    /** Świeżo pobrane na NAS (ostatnie 7 dni), od najnowszego – rząd „Gotowe do oglądania”. */
+    /** Nieobejrzane z NAS-a, od najnowszego – rząd „Gotowe do oglądania”. */
     val recentNas: StateFlow<List<MediaItem>> = _recentNas.asStateFlow()
     private val recentCache = HashMap<String, MediaItem>()
 
@@ -563,12 +570,15 @@ class MediaRepository(
             .onFailure { pl.dom.launcher.util.ErrorLog.add("Seerr", "Nie mogę pobrać stanu NAS: ${it.message}") }
             .getOrNull() ?: return@withContext
         _nas.value = states
-        val weekAgo = System.currentTimeMillis() - 7 * 24 * 3600_000L
-        val watched = library.state.value.history.map { nasKey(it.type, it.tmdbId) }.toSet()
+        // Wszystko z NAS-a, czego jeszcze nie oglądaliście: filmy spoza historii, seriale niezaczęte.
+        val lib = library.state.value
+        val watched = lib.history.map { nasKey(it.type, it.tmdbId) }.toSet() +
+            lib.shows.filter { it.started }.map { nasKey(MediaType.TV, it.tmdbId) } +
+            lib.hidden.map { nasKey(it.type, it.tmdbId) }
         val fresh = states.entries
-            .filter { it.value.status == 5 && it.value.addedAt > weekAgo && it.key !in watched }
+            .filter { it.value.status == 5 && it.key !in watched }
             .sortedByDescending { it.value.addedAt }
-            .take(12)
+            .take(20)
         _recentNas.value = fresh.mapNotNull { (key, _) ->
             recentCache[key] ?: runCatching {
                 val (t, id) = key.split(':')
