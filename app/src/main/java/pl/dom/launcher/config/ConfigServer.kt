@@ -218,6 +218,14 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
 
     private fun library(): JSONObject {
         val lib = app.media.library.state.value
+        /** Rodzaj linku „Oglądaj w …”: od razu do tytułu czy tylko aplikacja (null – jeszcze nie sprawdzone). */
+        fun linkKind(type: MediaType, id: Int, provider: String?): String? {
+            val p = provider?.lowercase() ?: return null
+            if ("netflix" !in p && "disney" !in p) return "tylko aplikacja"
+            val ids = app.media.deepLinks.cached(type, id) ?: return null
+            val direct = if ("netflix" in p) ids.netflix else ids.disney
+            return if (direct != null) "link do tytułu" else "tylko aplikacja"
+        }
         return JSONObject()
             .put("shows", JSONArray(lib.shows.sortedBy { it.name.lowercase() }.map { show ->
                 JSONObject()
@@ -225,6 +233,7 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
                     .put("name", show.name)
                     .put("poster", TmdbImages.poster(show.posterPath) ?: JSONObject.NULL)
                     .put("provider", show.provider ?: JSONObject.NULL)
+                    .put("link", linkKind(MediaType.TV, show.tmdbId, show.provider) ?: JSONObject.NULL)
                     .put("watched", episode(show.watched))
                     .put("next", episode(show.nextToWatch))
                     .put("lastAired", episode(show.lastAired))
@@ -240,6 +249,7 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
                     .put("title", item.title)
                     .put("poster", TmdbImages.poster(item.posterPath) ?: JSONObject.NULL)
                     .put("provider", item.provider ?: JSONObject.NULL)
+                    .put("link", linkKind(item.type, item.tmdbId, item.provider) ?: JSONObject.NULL)
             }))
             .put("history", JSONArray(lib.history.map { h ->
                 JSONObject().put("id", h.tmdbId).put("type", h.type.name).put("title", h.title)

@@ -28,10 +28,39 @@ class Emby(baseUrl: String, private val apiKey: String) {
         ?.also { userId = it }
         ?: throw IllegalStateException("Emby: brak aktywnego użytkownika")
 
-    /** Rozpoczęte filmy i odcinki („Kontynuuj”). */
+    /** Rozpoczęte filmy i odcinki („Kontynuuj”), z TMDB serialu/filmu. */
     fun resume(): List<EmbyItem> =
-        httpGetJson(url("/Users/${user()}/Items/Resume", mapOf("Limit" to "12", "Recursive" to "true", "MediaTypes" to "Video")))
+        httpGetJson(url("/Users/${user()}/Items/Resume", mapOf("Limit" to "12", "Recursive" to "true", "MediaTypes" to "Video", "Fields" to "ProviderIds")))
             .optJSONArray("Items").mapObjects(::parse)
+            .map { item -> item.seriesId?.let { sid -> item.copy(tmdbId = seriesTmdb(sid)) } ?: item }
+
+    private val seriesTmdbCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** TMDB serialu w Emby (pamiętane). */
+    private fun seriesTmdb(seriesId: String): Int? = seriesTmdbCache[seriesId] ?: runCatching {
+        httpGetJson(url("/Users/${user()}/Items/$seriesId", mapOf("Fields" to "ProviderIds")))
+            .optJSONObject("ProviderIds")?.let { tmdbOf(it) }
+    }.getOrNull()?.also { seriesTmdbCache[seriesId] = it }
+
+    private fun tmdbOf(ids: JSONObject): Int? =
+        ids.keys().asSequence().firstOrNull { it.equals("Tmdb", ignoreCase = true) }?.let { ids.optString(it).toIntOrNull() }
+
+    /** Id serwera (do linku do pozycji w aplikacji Emby na Androida). */
+    fun serverId(): String? = runCatching { httpGetJson(url("/System/Info/Public")).optString("Id").ifBlank { null } }.getOrNull()
+
+    /** Film albo serial w Emby po jego numerze w TMDB. */
+    fun findByTmdb(movie: Boolean, tmdbId: Int): String? =
+        httpGetJson(
+            url(
+                "/Users/${user()}/Items",
+                mapOf("Recursive" to "true", "IncludeItemTypes" to if (movie) "Movie" else "Series", "AnyProviderIdEquals" to "tmdb.$tmdbId", "Limit" to "1"),
+            ),
+        ).optJSONArray("Items").mapObjects { it.optString("Id").ifBlank { null } }.firstOrNull()
+
+    /** Następny odcinek serialu do obejrzenia w Emby. */
+    fun nextUp(seriesId: String): String? =
+        httpGetJson(url("/Shows/NextUp", mapOf("UserId" to user(), "SeriesId" to seriesId, "Limit" to "1")))
+            .optJSONArray("Items").mapObjects { it.optString("Id").ifBlank { null } }.firstOrNull()
 
     /** Ostatnio dodane do biblioteki: filmy albo seriale. */
     fun latest(movies: Boolean): List<EmbyItem> =
@@ -44,7 +73,7 @@ class Emby(baseUrl: String, private val apiKey: String) {
         val isEpisode = type == "Episode"
         val title = if (isEpisode) o.optString("SeriesName").ifBlank { o.optString("Name") } else o.optString("Name")
         val subtitle = when {
-            isEpisode -> "S%02dE%02d".format(o.optInt("ParentIndexNumber"), o.optInt("IndexNumber"))
+            isEpisode -> Episode(o.optInt("ParentIndexNumber"), o.optInt("IndexNumber")).short
             o.optInt("ProductionYear") > 0 -> o.optInt("ProductionYear").toString()
             else -> ""
         }
@@ -56,6 +85,17 @@ class Emby(baseUrl: String, private val apiKey: String) {
             hasBackdrop -> url("/Items/$id/Images/Backdrop", mapOf("maxWidth" to "780"))
             else -> url("/Items/$id/Images/Primary", mapOf("maxHeight" to "480"))
         }
-        return EmbyItem(id, title, subtitle, image, played?.let { (it / 100.0).toFloat() }, isMovie = type == "Movie")
+        val run = o.optLong("RunTimeTicks")
+        val pos = o.optJSONObject("UserData")?.optLong("PlaybackPositionTicks") ?: 0L
+        val left = if (run > 0 && pos > 0) ((run - pos) / 600_000_000L).toInt().coerceAtLeast(1) else null
+        return EmbyItem(
+            id, title, subtitle, image, played?.let { (it / 100.0).toFloat() }, isMovie = type == "Movie",
+            seriesId = if (isEpisode) o.optString("SeriesId").ifBlank { null } else null,
+            season = if (isEpisode) o.optInt("ParentIndexNumber") else null,
+            episode = if (isEpisode) o.optInt("IndexNumber") else null,
+            episodeName = if (isEpisode) o.optString("Name").ifBlank { null } else null,
+            minutesLeft = left,
+            tmdbId = if (isEpisode) null else o.optJSONObject("ProviderIds")?.let { tmdbOf(it) },
+        )
     }
 }

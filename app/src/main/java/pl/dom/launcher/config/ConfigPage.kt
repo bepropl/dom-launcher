@@ -571,7 +571,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
   }
   function showMeta(s) {
     var parts = [];
-    if (s.provider) parts.push(s.provider);
+    if (s.provider) parts.push(s.provider + (s.link ? " (" + s.link + ")" : ""));
     if (s.unwatched > 0 && s.next) parts.push("dalej: " + s.next.code + " (" + s.unwatched + " czeka)");
     else if (s.nextAir) parts.push("następny " + s.nextAir.code + (s.nextAir.date ? " – " + s.nextAir.date : ""));
     else if (s.ended) parts.push("zakończony");
@@ -604,7 +604,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
     wl.textContent = "";
     if (!lib.watchlist.length) wl.appendChild(h("li", "empty", "Pusta. Dodasz tu filmy i seriale z wyszukiwarki."));
     lib.watchlist.forEach(function (w) {
-      var r = mediaRow(w.poster, w.title, (w.type === "MOVIE" ? "Film" : "Serial") + (w.provider ? " · " + w.provider : ""));
+      var r = mediaRow(w.poster, w.title, (w.type === "MOVIE" ? "Film" : "Serial") + (w.provider ? " · " + w.provider + (w.link ? " (" + w.link + ")" : "") : ""));
       r.acts.appendChild(btn("Usuń z listy", "small", function () { return libAction({ action: "unlist", id: w.id, type: w.type }, "Usunięto"); }));
       wl.appendChild(r.li);
     });

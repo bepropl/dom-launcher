@@ -120,6 +120,10 @@ class Tmdb(private val key: () -> String?) {
                 .optJSONArray("results").mapObjects { parseItem(it, type) }
         }.distinctBy { it.tmdbId }
 
+    /** Numer pozycji w Wikidacie (do bezpośrednich linków do Netflixa i Disney+). */
+    fun wikidataId(type: MediaType, id: Int): String? =
+        get(if (type == MediaType.MOVIE) "/movie/$id/external_ids" else "/tv/$id/external_ids").optStringOrNull("wikidata_id")
+
     /** Sam tytuł, plakat i rok (np. do rzędu „Gotowe do oglądania”). */
     fun basic(type: MediaType, id: Int): MediaItem = parseItem(get(if (type == MediaType.MOVIE) "/movie/$id" else "/tv/$id"), type)
 

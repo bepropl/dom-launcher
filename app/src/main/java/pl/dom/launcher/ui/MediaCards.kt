@@ -287,6 +287,25 @@ fun MediaRow(title: String, hint: String? = null, content: LazyListScope.() -> U
     }
 }
 
+/**
+ * Ranking w kilku rzędach czytanych po kolei: pierwszy rząd 1, 2, 3…, drugi jest jego dalszym ciągiem.
+ */
+@Composable
+fun <T> RankedRows(title: String, hint: String?, items: List<T>, rows: Int, key: (T) -> Any, cell: @Composable (T) -> Unit) {
+    val perRow = ((items.size + rows - 1) / rows).coerceAtLeast(1)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.padding(start = EdgePadding + 4.dp)) { SectionTitle(title, hint) }
+        items.chunked(perRow).forEach { line ->
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(horizontal = EdgePadding + 4.dp, vertical = 6.dp),
+            ) {
+                items(line.size, key = { key(line[it]) }) { i -> cell(line[i]) }
+            }
+        }
+    }
+}
+
 /** Kilka rzędów plakatów przewijanych w bok (np. seriale w trzech rzędach, filmy w dwóch). */
 @Composable
 fun MediaGrid(

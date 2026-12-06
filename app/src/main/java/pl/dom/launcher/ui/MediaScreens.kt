@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import pl.dom.launcher.media.Episode
 import androidx.compose.runtime.collectAsState
 import pl.dom.launcher.media.nasKey
 import pl.dom.launcher.LauncherApp
@@ -114,18 +115,70 @@ private fun Problems(feeds: Feeds) {
     feeds.problems.forEach { EmptyNote(it) }
 }
 
+/** Podpis pozycji z Emby: „Emby · s. 1, odc. 2 · Układanka”. */
+fun EmbyItem.cardSubtitle(): String = listOfNotNull(
+    "Emby",
+    if (season != null && episode != null) Episode(season, episode).short else subtitle.takeIf { it.isNotBlank() },
+    episodeName,
+).joinToString(" · ")
+
+/** „Kontynuuj · zostało 23 min”. */
+fun EmbyItem.resumeBadge(): String = listOfNotNull("Kontynuuj", minutesLeft?.let { "zostało ${durationLabel(it).removePrefix("ok. ")}" }).joinToString(" · ")
+
 @Composable
-private fun EmbyCard(item: EmbyItem, actions: MediaActions, badge: String? = null) {
+fun EmbyCard(item: EmbyItem, actions: MediaActions, width: Dp = WideCardWidth, height: Dp = WideCardHeight, big: Boolean = false, resume: Boolean = true) {
     WideMediaCard(
         title = item.title,
-        subtitle = listOf("Emby", item.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
+        subtitle = item.cardSubtitle(),
         imageUrl = item.imageUrl,
-        onClick = { actions.openEmby() },
+        onClick = { actions.openEmby(item) },
         onLongClick = { actions.menuForEmby(item) },
-        badge = badge,
+        badge = if (resume) item.resumeBadge() else null,
         badgeStrong = false,
         progress = item.progress,
+        width = width, height = height, big = big,
     )
+}
+
+/** Pozycja z „Kontynuuj” w Emby dla tego serialu (żeby nie było dwóch kart tego samego). */
+fun Feeds.embyFor(show: FollowedShow): EmbyItem? = embyResume.firstOrNull { !it.isMovie && it.tmdbId == show.tmdbId }
+
+/** „Kontynuuj” z Emby bez seriali, które mają już kartę „Dalej”. */
+fun Feeds.embyResumeWithout(shows: List<FollowedShow>): List<EmbyItem> {
+    val ids = shows.map { it.tmdbId }.toSet()
+    return embyResume.filterNot { !it.isMovie && it.tmdbId in ids }
+}
+
+/**
+ * Karta obserwowanego serialu. Oglądany w Emby (albo jest na NAS-ie) – bez logo serwisu streamingowego,
+ * z odcinkiem z Emby, czasem do końca i paskiem postępu; OK otwiera Emby.
+ */
+@Composable
+fun FollowedShowCard(show: FollowedShow, feeds: Feeds, actions: MediaActions, width: Dp = WideCardWidth, height: Dp = WideCardHeight, big: Boolean = false) {
+    val emby = feeds.embyFor(show)
+    val onNas = rememberNas(MediaType.TV, show.tmdbId)?.available == true
+    if (emby != null) {
+        WideMediaCard(
+            title = show.name,
+            subtitle = emby.cardSubtitle(),
+            imageUrl = emby.imageUrl ?: show.cardImage(),
+            onClick = { actions.openEmby(emby) },
+            onLongClick = { actions.detail(MediaType.TV, show.tmdbId) },
+            badge = emby.resumeBadge(), badgeStrong = false,
+            progress = emby.progress,
+            width = width, height = height, big = big,
+        )
+    } else {
+        WideMediaCard(
+            title = show.name,
+            subtitle = if (onNas) listOf("Emby", show.cardSubtitle()).joinToString(" · ") else show.cardSubtitle(),
+            imageUrl = show.cardImage(),
+            onClick = { actions.watchShow(show) }, onLongClick = { actions.detail(MediaType.TV, show.tmdbId) },
+            badge = show.cardBadge(),
+            serviceLogo = if (onNas) null else rememberServiceLogo(show.provider),
+            width = width, height = height, big = big,
+        )
+    }
 }
 
 /** Zakładka „Do obejrzenia”: Dalej, Lista do obejrzenia, Czekacie na nowe odcinki. */
@@ -139,15 +192,8 @@ fun WatchlistScreen(library: Library, feeds: Feeds, actions: MediaActions) {
     ) {
         Problems(feeds)
         MediaRow("Dalej", "OK – oglądaj, przytrzymaj OK – szczegóły") {
-            items(next, key = { "show-${it.tmdbId}" }) { show ->
-                WideMediaCard(
-                    title = show.name, subtitle = show.cardSubtitle(), imageUrl = show.cardImage(),
-                    onClick = { actions.watchShow(show) }, onLongClick = { actions.detail(MediaType.TV, show.tmdbId) },
-                    badge = show.cardBadge(),
-                    serviceLogo = rememberServiceLogo(show.provider),
-                )
-            }
-            items(feeds.embyResume, key = { "emby-${it.id}" }) { EmbyCard(it, actions, "Kontynuuj") }
+            items(next, key = { "show-${it.tmdbId}" }) { show -> FollowedShowCard(show, feeds, actions) }
+            items(feeds.embyResumeWithout(next), key = { "emby-${it.id}" }) { EmbyCard(it, actions) }
         }
         if (next.isEmpty() && feeds.embyResume.isEmpty()) EmptyNote("Nic nie czeka. Obserwuj seriale w zakładce Seriale albo na stronie w telefonie.")
 
@@ -297,10 +343,8 @@ fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, libr
         val movies = feeds.movies.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
         if (movies.isNotEmpty()) {
             val rank = feeds.movies.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
-            MediaGrid("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 2, cellHeight = BigPosterHeight) {
-                gridItems(movies, key = { "m-${it.tmdbId}" }) { item ->
-                    TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight, rank = rank[item.tmdbId])
-                }
+            RankedRows("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", movies, rows = 2, key = { "m-${it.tmdbId}" }) { item ->
+                TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight, rank = rank[item.tmdbId])
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
@@ -315,7 +359,7 @@ fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, libr
         }
         if (feeds.embyMovies.isNotEmpty()) {
             MediaRow("Z Waszej biblioteki na NAS (Emby)") {
-                items(feeds.embyMovies, key = { "em-${it.id}" }) { EmbyCard(it, actions) }
+                items(feeds.embyMovies, key = { "em-${it.id}" }) { EmbyCard(it, actions, resume = false) }
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -333,8 +377,8 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
         Problems(feeds)
         if (feeds.shows.isNotEmpty()) {
             val rank = feeds.shows.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
-            MediaGrid("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", rows = 3, cellHeight = PosterHeight) {
-                gridItems(feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, key = { "s-${it.tmdbId}" }) { item -> TmdbPoster(item, actions, rank = rank[item.tmdbId]) }
+            RankedRows("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, rows = 2, key = { "s-${it.tmdbId}" }) { item ->
+                TmdbPoster(item, actions, rank = rank[item.tmdbId])
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
@@ -364,7 +408,7 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
         }
         if (feeds.embyShows.isNotEmpty()) {
             MediaRow("Z Waszej biblioteki na NAS (Emby)") {
-                items(feeds.embyShows, key = { "es-${it.id}" }) { EmbyCard(it, actions) }
+                items(feeds.embyShows, key = { "es-${it.id}" }) { EmbyCard(it, actions, resume = false) }
             }
         }
         Spacer(Modifier.height(20.dp))

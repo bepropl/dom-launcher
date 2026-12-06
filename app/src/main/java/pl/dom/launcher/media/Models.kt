@@ -143,4 +143,13 @@ data class EmbyItem(
     val imageUrl: String?,
     val progress: Float?,
     val isMovie: Boolean,
+    /** Odcinek: serial w Emby, numer sezonu i odcinka, tytuł odcinka. */
+    val seriesId: String? = null,
+    val season: Int? = null,
+    val episode: Int? = null,
+    val episodeName: String? = null,
+    /** Ile minut zostało do końca. */
+    val minutesLeft: Int? = null,
+    /** TMDB: film albo serial (dla odcinka – serial), żeby połączyć z Waszymi serialami. */
+    val tmdbId: Int? = null,
 )

@@ -124,26 +124,10 @@ fun StartScreen(
         // Najwyżej 3 pozycje: jedna duża „Dalej” i dwie mniejsze obok (reszta w Serialach).
         val cards: List<Pair<String, @Composable (big: Boolean, w: Dp, h: Dp) -> Unit>> = shows.map { show ->
             "show-${show.tmdbId}" to @Composable { big: Boolean, w: Dp, h: Dp ->
-                WideMediaCard(
-                    title = show.name, subtitle = show.cardSubtitle(), imageUrl = show.cardImage(),
-                    onClick = { actions.watchShow(show) }, onLongClick = { actions.detail(MediaType.TV, show.tmdbId) },
-                    badge = show.cardBadge(),
-                    serviceLogo = rememberServiceLogo(show.provider),
-                    width = w, height = h, big = big,
-                )
+                FollowedShowCard(show, feeds, actions, w, h, big)
             }
-        } + feeds.embyResume.map { item ->
-            "emby-${item.id}" to @Composable { big: Boolean, w: Dp, h: Dp ->
-                WideMediaCard(
-                    title = item.title,
-                    subtitle = listOf("Emby", item.subtitle).filter { it.isNotBlank() }.joinToString(" · "),
-                    imageUrl = item.imageUrl,
-                    onClick = { actions.openEmby() },
-                    onLongClick = { actions.menuForEmby(item) },
-                    badge = "Kontynuuj", badgeStrong = false, progress = item.progress,
-                    width = w, height = h, big = big,
-                )
-            }
+        } + feeds.embyResumeWithout(shows).map { item ->
+            "emby-${item.id}" to @Composable { big: Boolean, w: Dp, h: Dp -> EmbyCard(item, actions, w, h, big) }
         }
         if (cards.isNotEmpty()) {
             val hint = when {

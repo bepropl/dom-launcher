@@ -74,17 +74,17 @@ class MediaActions(
         if (!justOpenedMenu()) launchProvider(provider, title)
     }
 
-    /** OK na karcie z Emby. */
-    fun openEmby() {
-        if (!justOpenedMenu()) launchEmby()
+    /** OK na karcie z Emby – od razu ta pozycja w aplikacji Emby. */
+    fun openEmby(item: EmbyItem? = null) {
+        if (!justOpenedMenu()) launchEmby(embyItemId = item?.id)
     }
 
     /** Krótki komunikat na dole ekranu. */
     fun say(message: String) = toast(message)
 
     /** „Oglądaj w Emby” – tytuł jest na NAS-ie. */
-    fun watchOnNas() {
-        if (!justOpenedMenu()) launchEmby()
+    fun watchOnNas(type: MediaType, tmdbId: Int) {
+        if (!justOpenedMenu()) launchEmby(type, tmdbId)
     }
 
     /**
@@ -142,16 +142,21 @@ class MediaActions(
     fun watchShow(show: FollowedShow) {
         if (justOpenedMenu()) return
         show.nextToWatch?.let { WatchPrompt.started(show.tmdbId, show.name, it) }
-        launchProvider(show.provider, show.name)
+        // Serial z NAS-a (albo zaczęty w Emby) – Emby, a nie serwis streamingowy.
+        if (onNasOrEmby(MediaType.TV, show.tmdbId)) launchEmby(MediaType.TV, show.tmdbId)
+        else launchProvider(show.provider, show.name, MediaType.TV, show.tmdbId)
     }
 
-    /** Przycisk „Oglądaj” w podglądzie: aplikacja serwisu, jeśli się da – od razu z wyszukanym tytułem. */
-    fun watch(provider: String?, title: String, show: FollowedShow? = null) {
+    /** Przycisk „Oglądaj” w podglądzie: aplikacja serwisu, jeśli się da – od razu na stronie tytułu. */
+    fun watch(provider: String?, title: String, show: FollowedShow? = null, type: MediaType? = null, tmdbId: Int? = null) {
         show?.let { s -> if (s.started && s.hasNewEpisode) s.nextToWatch?.let { WatchPrompt.started(s.tmdbId, s.name, it) } }
-        val target = provider?.let { app.apps.findByName(it) }
-        if (target != null && app.apps.launchSearch(target.packageName, title)) return
-        launchProvider(provider, title)
+        launchProvider(provider, title, type, tmdbId)
     }
+
+    /** Czy tytuł jest na NAS-ie albo zaczęty w Emby. */
+    fun onNasOrEmby(type: MediaType, tmdbId: Int): Boolean =
+        media.nas.value[pl.dom.launcher.media.nasKey(type, tmdbId)]?.available == true ||
+            media.feeds.value.embyResume.any { it.tmdbId == tmdbId && it.isMovie == (type == MediaType.MOVIE) }
 
     /** Przycisk „Obserwuj…” / „Obserwujecie ✓” w podglądzie – opcje w małym menu. */
     fun menuForFollow(tmdbId: Int, title: String, followed: Boolean) {
@@ -226,18 +231,58 @@ class MediaActions(
         )
     }
 
-    private fun launchProvider(provider: String?, title: String) {
+    /**
+     * Otwiera serwis: Netflix i Disney+ od razu na stronie tytułu (numer z Wikidaty),
+     * a gdy numeru nie ma albo aplikacja nie przyjmie linku – samą aplikację.
+     */
+    private fun launchProvider(provider: String?, title: String, type: MediaType? = null, tmdbId: Int? = null) {
         val target = provider?.let { app.apps.findByName(it) }
         when {
-            target != null -> app.apps.launch(target.packageName)
-            provider != null -> toast("Nie znalazłem aplikacji „$provider” na telewizorze")
-            else -> toast("Nie wiem, gdzie jest „$title” – sprawdź serwisy w ustawieniach")
+            target == null && provider != null -> { toast("Nie znalazłem aplikacji „$provider” na telewizorze"); return }
+            target == null -> { toast("Nie wiem, gdzie jest „$title” – sprawdź serwisy w ustawieniach"); return }
+        }
+        val pkg = target!!.packageName
+        val name = provider!!.lowercase()
+        val deep = type != null && tmdbId != null && ("netflix" in name || "disney" in name)
+        if (!deep) { app.apps.launch(pkg); return }
+        scope.launch {
+            val ids = kotlinx.coroutines.withTimeoutOrNull(4000) { media.deepIds(type!!, tmdbId!!) }
+            val uri = when {
+                "netflix" in name -> ids?.netflix?.let { "https://www.netflix.com/title/$it" }
+                else -> ids?.disney?.let { "https://www.disneyplus.com/${if (type == MediaType.MOVIE) "movies" else "series"}/x/$it" }
+            }
+            if (uri == null || !openLink(pkg, uri, netflix = "netflix" in name)) app.apps.launch(pkg)
         }
     }
 
-    private fun launchEmby() {
+    /**
+     * Emby: od razu film / następny odcinek (albo pozycja z „Kontynuuj”), a gdy się nie da – sama aplikacja.
+     * Emby na Androida: emby://items/{serwer}/{pozycja}; Emby for Android TV: embyatv://tv.emby.embyatv/play/{pozycja}.
+     */
+    private fun launchEmby(type: MediaType? = null, tmdbId: Int? = null, embyItemId: String? = null) {
         val emby = app.apps.findByName("Emby")
-        if (emby != null) app.apps.launch(emby.packageName) else toast("Nie znalazłem aplikacji Emby na telewizorze")
+        if (emby == null) { toast("Nie znalazłem aplikacji Emby na telewizorze"); return }
+        if (embyItemId == null && (type == null || tmdbId == null)) { app.apps.launch(emby.packageName); return }
+        scope.launch {
+            val target = kotlinx.coroutines.withTimeoutOrNull(4000) {
+                if (embyItemId != null) media.embyServerId() to embyItemId else media.embyTarget(type!!, tmdbId!!)
+            }
+            val uri = target?.let { (server, item) ->
+                if (emby.packageName == "tv.emby.embyatv") "embyatv://tv.emby.embyatv/play/$item"
+                else server?.let { "emby://items/$it/$item" }
+            }
+            if (uri == null || !openLink(emby.packageName, uri)) app.apps.launch(emby.packageName)
+        }
+    }
+
+    /** Link w konkretnej aplikacji; false, gdy aplikacja go nie obsługuje. */
+    private fun openLink(pkg: String, uri: String, netflix: Boolean = false): Boolean {
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))
+            .setPackage(pkg)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (netflix) intent.putExtra("source", "30")
+        if (app.packageManager.resolveActivity(intent, 0) == null) return false
+        return runCatching { app.startActivity(intent) }.isSuccess
     }
 
     /** Z menu karty: przy serialu najpierw pobiera listę sezonów. */
@@ -265,7 +310,7 @@ class MediaActions(
             MenuRequest(
                 show.name,
                 buildList {
-                    add(MenuAction(show.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(show.provider, show.name) })
+                    add(MenuAction(show.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(show.provider, show.name, MediaType.TV, show.tmdbId) })
                     if (next != null && show.hasNewEpisode) {
                         add(MenuAction("Obejrzany: ${next.label}") {
                             run("Zapisano: ${next.label} obejrzany") { media.markNextWatched(show.tmdbId) }
@@ -291,8 +336,8 @@ class MediaActions(
                 entry.title,
                 buildList {
                     val nas = media.nas.value[pl.dom.launcher.media.nasKey(entry.type, entry.tmdbId)]
-                    if (nas?.available == true) add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby() })
-                    if (entry.ready) add(MenuAction("Oglądaj w ${entry.provider}") { launchProvider(entry.provider, entry.title) })
+                    if (nas?.available == true) add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby(entry.type, entry.tmdbId) })
+                    if (entry.ready) add(MenuAction("Oglądaj w ${entry.provider}") { launchProvider(entry.provider, entry.title, entry.type, entry.tmdbId) })
                     if (media.hasSeerr && nas == null && !entry.ready) add(MenuAction("Pobierz na NAS") { menuOpenedAt = 0; askNasRequestFor(entry.type, entry.tmdbId, entry.title) })
                     add(MenuAction("Szczegóły i zwiastun") { openDetail(DetailRequest(entry.type, entry.tmdbId)) })
                     if (entry.type == MediaType.TV) {
@@ -325,8 +370,8 @@ class MediaActions(
                 item.title,
                 buildList {
                     val nas = media.nas.value[pl.dom.launcher.media.nasKey(item.type, item.tmdbId)]
-                    if (nas?.available == true) add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby() })
-                    add(MenuAction(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(item.provider, item.title) })
+                    if (nas?.available == true) add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby(item.type, item.tmdbId) })
+                    add(MenuAction(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(item.provider, item.title, item.type, item.tmdbId) })
                     if (media.hasSeerr && nas == null) add(MenuAction("Pobierz na NAS") { menuOpenedAt = 0; askNasRequestFor(item.type, item.tmdbId, item.title) })
                     if (item.type == MediaType.TV) {
                         add(MenuAction("Obserwuj serial (od początku)") {
@@ -350,7 +395,7 @@ class MediaActions(
             MenuRequest(
                 item.title,
                 buildList {
-                    add(MenuAction(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(item.provider, item.title) })
+                    add(MenuAction(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(item.provider, item.title, item.type, item.tmdbId) })
                     if (lib.isOnWatchlist(item.type, item.tmdbId)) {
                         add(MenuAction("Usuń z „Do obejrzenia”") { run("Usunięto z listy") { media.removeFromWatchlist(item.type, item.tmdbId) } })
                     } else {
@@ -373,7 +418,7 @@ class MediaActions(
     }
 
     fun menuForEmby(item: EmbyItem) {
-        showMenu(MenuRequest(item.title, listOf(MenuAction("Otwórz Emby") { launchEmby() })))
+        showMenu(MenuRequest(item.title, listOf(MenuAction("Otwórz w Emby") { launchEmby(embyItemId = item.id) })))
     }
 }
 

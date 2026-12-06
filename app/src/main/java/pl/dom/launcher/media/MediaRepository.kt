@@ -188,6 +188,11 @@ class MediaRepository(
                 // Kadr następnego odcinka i czas nadrabiania – także przy starcie (wcześniej tylko co 6 h,
                 // więc po aktualizacji zostawał stary, źle policzony czas).
                 library.state.value.shows.filter { it.started && it.hasNewEpisode }.forEach { runCatching { updateNextInfo(it.tmdbId) } }
+                // Linki do tytułów w Netflixie / Disney+ – z wyprzedzeniem, żeby „Oglądaj” działało od razu.
+                val lib = library.state.value
+                (lib.shows.map { MediaType.TV to it.tmdbId to it.provider } + lib.watchlist.map { it.type to it.tmdbId to it.provider })
+                    .filter { (_, p) -> p?.lowercase()?.let { "netflix" in it || "disney" in it } == true }
+                    .forEach { (key, _) -> runCatching { deepLinks.ids(key.first, key.second) } }
                 refreshLogos()
                 // Lista „Do obejrzenia”: przy starcie launchera i potem raz na 24 h.
                 runCatching { checkAvailability(s.providers) }
@@ -216,7 +221,11 @@ class MediaRepository(
                     // Gdy trendy nie przyjdą – popularne z Seerr, a na końcu popularne w Waszych serwisach.
                     fun ranked(type: MediaType, known: List<MediaItem>): List<MediaItem>? {
                         val providerOf = known.associate { it.tmdbId to it.provider }
-                        return runCatching { tmdb.trending(type) }.getOrNull()?.takeIf { it.isNotEmpty() }
+                        // Bez tytułów przed premierą (np. zapowiadane hity, których jeszcze nie da się obejrzeć).
+                        val today = java.time.LocalDate.now().toString()
+                        return runCatching { tmdb.trending(type) }.getOrNull()
+                            ?.filter { it.releaseDate != null && it.releaseDate <= today }
+                            ?.takeIf { it.isNotEmpty() }
                             ?.map { it.copy(provider = providerOf[it.tmdbId]) }
                     }
                     movies = (ranked(MediaType.MOVIE, tmdbMovies) ?: fromSeerr(MediaType.MOVIE, tmdbMovies))?.let { withProviders(it, s.providers) } ?: tmdbMovies
@@ -540,6 +549,28 @@ class MediaRepository(
     }
 
     @Volatile private var embyClient: Pair<String, Emby>? = null
+
+    // ---------- Bezpośrednie linki ----------
+
+    val deepLinks = DeepLinks(context.filesDir) { tmdb }
+
+    /** Numery tytułu w Netflixie / Disney+ (Wikidata). */
+    suspend fun deepIds(type: MediaType, tmdbId: Int): DeepLinks.Ids = withContext(Dispatchers.IO) {
+        runCatching { deepLinks.ids(type, tmdbId) }.getOrDefault(DeepLinks.Ids())
+    }
+
+    /** Emby: id serwera i pozycji do otwarcia – film, a dla serialu następny odcinek (albo sam serial). */
+    suspend fun embyTarget(type: MediaType, tmdbId: Int): Pair<String?, String>? = withContext(Dispatchers.IO) {
+        val client = emby(settings.current().embyUrl) ?: return@withContext null
+        runCatching {
+            val found = client.findByTmdb(type == MediaType.MOVIE, tmdbId) ?: return@runCatching null
+            val item = if (type == MediaType.TV) client.nextUp(found) ?: found else found
+            client.serverId() to item
+        }.getOrNull()
+    }
+
+    /** Emby: id serwera (dla pozycji z „Kontynuuj”). */
+    suspend fun embyServerId(): String? = withContext(Dispatchers.IO) { emby(settings.current().embyUrl)?.let { runCatching { it.serverId() }.getOrNull() } }
     @Volatile private var seerrClient: Pair<String, Seerr>? = null
 
     private fun seerr(url: String): Seerr? {
