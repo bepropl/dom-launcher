@@ -205,12 +205,12 @@ private fun DetailContent(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp, start = EdgePadding + 8.dp)) {
             if (nas?.available == true) {
                 // Na NAS-ie: najpierw Emby, serwis jako druga opcja.
-                Button(onClick = { actions.watchOnNas() }, modifier = Modifier.focusRequester(mainButton)) {
+                Button(onClick = { actions.watchOnNas(item.type, item.tmdbId) }, modifier = Modifier.focusRequester(mainButton)) {
                     Text("▶  Oglądaj w Emby", fontSize = 11.sp)
                 }
-                item.provider?.let { p -> OutlinedButton(onClick = { actions.watch(p, item.title, followed) }) { Text("W $p", fontSize = 11.sp) } }
+                item.provider?.let { p -> OutlinedButton(onClick = { actions.watch(p, item.title, followed, item.type, item.tmdbId) }) { Text("W $p", fontSize = 11.sp) } }
             } else {
-                Button(onClick = { actions.watch(item.provider, item.title, followed) }, modifier = Modifier.focusRequester(mainButton)) {
+                Button(onClick = { actions.watch(item.provider, item.title, followed, item.type, item.tmdbId) }, modifier = Modifier.focusRequester(mainButton)) {
                     Text(item.provider?.let { "▶  Oglądaj w $it" } ?: "▶  Oglądaj", fontSize = 11.sp)
                 }
             }
