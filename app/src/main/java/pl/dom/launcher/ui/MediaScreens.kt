@@ -343,13 +343,15 @@ fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, libr
         val movies = feeds.movies.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
         if (movies.isNotEmpty()) {
             val rank = feeds.movies.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
-            RankedRows("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", movies, rows = 2, key = { "m-${it.tmdbId}" }) { item ->
+            RankedRows("Na topie w tym tygodniu", if (GuestMode.active) "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły" else "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", movies, rows = 2, key = { "m-${it.tmdbId}" }) { item ->
                 TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight, rank = rank[item.tmdbId])
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
         }
-        feeds.becauseMovies?.let { b ->
+        val guest by GuestMode.on.collectAsState()
+        // Tryb gościa: bez „Bo oglądaliście…” – zdradza, co oglądacie.
+        if (!guest) feeds.becauseMovies?.let { b ->
             val items = b.items.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
             if (items.isNotEmpty()) {
                 MediaRow("Bo oglądaliście „${b.seed}”") {
@@ -377,13 +379,14 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
         Problems(feeds)
         if (feeds.shows.isNotEmpty()) {
             val rank = feeds.shows.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
-            RankedRows("Na topie w tym tygodniu", "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, rows = 2, key = { "s-${it.tmdbId}" }) { item ->
+            RankedRows("Na topie w tym tygodniu", if (GuestMode.active) "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły" else "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, rows = 2, key = { "s-${it.tmdbId}" }) { item ->
                 TmdbPoster(item, actions, rank = rank[item.tmdbId])
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
         }
-        feeds.becauseShows?.let { b ->
+        val guest by GuestMode.on.collectAsState()
+        if (!guest) feeds.becauseShows?.let { b ->
             val items = b.items.filterNot { library.isHidden(MediaType.TV, it.tmdbId) || library.isFollowed(it.tmdbId) }
             if (items.isNotEmpty()) {
                 MediaRow("Bo oglądaliście „${b.seed}”") {
@@ -391,7 +394,7 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
                 }
             }
         }
-        if (library.shows.isNotEmpty()) {
+        if (!guest && library.shows.isNotEmpty()) {
             MediaRow("Obserwowane", "OK – szczegóły i odcinki") {
                 items(library.shows, key = { "f-${it.tmdbId}" }) { show ->
                     val service = rememberServiceLogo(show.provider)

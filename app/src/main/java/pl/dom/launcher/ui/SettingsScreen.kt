@@ -105,6 +105,25 @@ fun SettingsScreen(settings: LauncherSettings?) {
         Text("Ustawienia", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
 
         Section {
+            Text("Tryb gościa", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+            val guestOn = settings?.guestMode == true
+            val hasPin = app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN)
+            Text(
+                when {
+                    guestOn -> "Włączony: bez domku, osób w domu i powiadomień, tylko ulubione aplikacje; zębatka za PIN-em."
+                    hasPin -> "Dla telewizora np. w sypialni gościnnej. Zębatka będzie wymagać PIN-u (bez niego tylko Wi-Fi dla gości)."
+                    else -> "Najpierw ustaw PIN na stronie w telefonie (Więcej → Tryb gościa)."
+                },
+                fontSize = 10.sp, color = Palette.Soft,
+            )
+            if (guestOn || hasPin) {
+                Button(onClick = { scope.launch { app.settings.setGuestMode(!guestOn) } }) {
+                    Text(if (guestOn) "Wyłącz tryb gościa" else "Włącz tryb gościa", fontSize = 11.sp)
+                }
+            }
+        }
+
+        Section {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(150.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(6.dp),

@@ -58,6 +58,8 @@ fun TopBar(
     onOpenNotifications: () -> Unit = {},
     settingsFocus: FocusRequester? = null,
     notificationsFocus: FocusRequester? = null,
+    /** Tryb gościa: bez osób w domu i bez dzwonka. */
+    guest: Boolean = false,
 ) {
     val now by rememberNow()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -78,7 +80,7 @@ fun TopBar(
         }
         HaInfo(value = ha?.inside ?: "—°", label = "W domu")
         Spacer(Modifier.width(18.dp))
-        HaInfo(
+        if (!guest) HaInfo(
             value = ha?.peopleHome?.let { "$it/${ha.peopleTotal}" } ?: "—",
             label = when {
                 ha == null || ha.peopleHome == null -> "Osoby w domu"
@@ -109,7 +111,7 @@ fun TopBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box {
+            if (!guest) Box {
                 RoundIconButton(
                     Icons.Filled.Notifications, "Powiadomienia", onOpenNotifications,
                     modifier = notificationsFocus?.let { Modifier.focusRequester(it) } ?: Modifier,

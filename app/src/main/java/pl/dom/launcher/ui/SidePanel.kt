@@ -37,6 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -197,6 +201,65 @@ fun settingsPanelItems(
         onUpdate,
     ),
 )
+
+/**
+ * PIN (4 cyfry) w panelu zębatki w trybie gościa: cyfry z klawiatury na ekranie albo z pilota.
+ * [onPin] zwraca, czy PIN był dobry; zły – pole się czyści.
+ */
+@Composable
+fun ColumnScope.PinPad(focus: FocusRequester?, visible: Boolean, onPin: (String) -> Boolean) {
+    var pin by remember { mutableStateOf("") }
+    fun type(d: Char) {
+        if (pin.length >= 4) return
+        pin += d
+        if (pin.length == 4) {
+            if (!onPin(pin)) pin = ""
+        }
+    }
+    Text("Ustawienia – wpisz PIN", fontSize = 12.sp, color = Palette.Soft, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
+    Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        repeat(4) { i ->
+            Box(
+                Modifier.size(14.dp).background(if (i < pin.length) Palette.Amber else Palette.Card, CircleShape),
+            )
+        }
+    }
+    val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "")
+    keys.chunked(3).forEachIndexed { r, line ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            line.forEachIndexed { c, k ->
+                if (k.isEmpty()) {
+                    Spacer(Modifier.size(56.dp, 44.dp))
+                } else {
+                    Surface(
+                        onClick = { if (k == "⌫") pin = pin.dropLast(1) else type(k[0]) },
+                        modifier = Modifier
+                            .size(56.dp, 44.dp)
+                            .then(if (r == 0 && c == 0 && focus != null) Modifier.focusRequester(focus) else Modifier)
+                            .focusProperties { canFocus = visible }
+                            .onPreviewKeyEvent { e ->
+                                // Cyfry z pilota też działają.
+                                val digit = e.nativeKeyEvent.keyCode - android.view.KeyEvent.KEYCODE_0
+                                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && digit in 0..9) {
+                                    type('0' + digit); true
+                                } else false
+                            },
+                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                        colors = ClickableSurfaceDefaults.colors(
+                            containerColor = Palette.Card,
+                            contentColor = Palette.Text,
+                            focusedContainerColor = Palette.Text,
+                            focusedContentColor = Palette.Bg,
+                        ),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(k, fontSize = 16.sp) }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /** Tekst kodu QR sieci Wi-Fi (format WIFI:, rozumiany przez aparat w iPhonie i Androidzie). */
 fun guestWifiQrText(ssid: String, password: String?, security: String, hidden: Boolean): String {

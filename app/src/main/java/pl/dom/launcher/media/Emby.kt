@@ -6,7 +6,7 @@ import org.json.JSONObject
  * Klient serwera Emby na NAS-ie (klucz API z panelu administracyjnego Emby).
  * Wszystkie metody blokują – wywoływać na Dispatchers.IO.
  */
-class Emby(baseUrl: String, private val apiKey: String) {
+class Emby(baseUrl: String, private val apiKey: String, private val profile: String? = null) {
 
     private val base = baseUrl.trim().trimEnd('/').removeSuffix("/emby")
 
@@ -18,15 +18,21 @@ class Emby(baseUrl: String, private val apiKey: String) {
         return "$base/emby$path?$query"
     }
 
-    /** Pierwszy aktywny użytkownik serwera (domowy NAS zwykle ma jednego). */
+    /** Wybrany profil (np. gościa w trybie gościa), a bez wyboru – pierwszy aktywny użytkownik serwera. */
     private fun user(): String = userId ?: httpGetJsonArray(url("/Users"))
         .mapObjects { u ->
             val disabled = u.optJSONObject("Policy")?.optBoolean("IsDisabled") == true
-            if (disabled) null else u.optString("Id")
+            if (disabled) null else u.optString("Name") to u.optString("Id")
         }
-        .firstOrNull()
+        .let { users -> profile?.takeIf { it.isNotBlank() }?.let { p -> users.firstOrNull { it.first.equals(p, ignoreCase = true) } } ?: users.firstOrNull() }
+        ?.second
         ?.also { userId = it }
         ?: throw IllegalStateException("Emby: brak aktywnego użytkownika")
+
+    /** Nazwy profili na serwerze (do wyboru profilu gościa na stronie w telefonie). */
+    fun userNames(): List<String> = httpGetJsonArray(url("/Users")).mapObjects { u ->
+        if (u.optJSONObject("Policy")?.optBoolean("IsDisabled") == true) null else u.optString("Name").ifBlank { null }
+    }
 
     /** Rozpoczęte filmy i odcinki („Kontynuuj”), z TMDB serialu/filmu. */
     fun resume(): List<EmbyItem> =

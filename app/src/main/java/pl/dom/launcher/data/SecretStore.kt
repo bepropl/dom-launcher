@@ -63,9 +63,10 @@ class SecretStore(context: Context) {
         const val TMDB_KEY = "tmdb_key"
         const val GUEST_WIFI = "guest_wifi"
         const val SEERR_KEY = "seerr_key"
+        const val GUEST_PIN = "guest_pin"
 
         /** Wszystkie sekrety, które da się ustawić ze strony na telefonie. */
-        val ALL = listOf(HA_TOKEN, EMBY_KEY, TMDB_KEY, GUEST_WIFI, SEERR_KEY)
+        val ALL = listOf(HA_TOKEN, EMBY_KEY, TMDB_KEY, GUEST_WIFI, SEERR_KEY, GUEST_PIN)
 
         private const val KEYSTORE = "AndroidKeyStore"
         private const val ALIAS = "dom_launcher_secrets"

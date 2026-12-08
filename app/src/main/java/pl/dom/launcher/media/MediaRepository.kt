@@ -642,17 +642,41 @@ class MediaRepository(
         return null
     }
 
+    /** Anuluje zamówienie na NAS. Null = OK, inaczej opis błędu. */
+    suspend fun cancelNas(type: MediaType, tmdbId: Int): String? {
+        val client = seerr(settings.current().seerrUrl) ?: return "Seerr nie jest skonfigurowany."
+        val error = withContext(Dispatchers.IO) { runCatching { client.cancel(type, tmdbId) }.exceptionOrNull() }
+        if (error != null) {
+            pl.dom.launcher.util.ErrorLog.add("Seerr", "Anulowanie nie przeszło: ${error.message}")
+            return "Nie udało się anulować: ${error.message}"
+        }
+        _nas.value = _nas.value - nasKey(type, tmdbId)
+        runCatching { refreshNas() }
+        return null
+    }
+
     suspend fun testSeerr(): String? = withContext(Dispatchers.IO) {
         val client = seerr(settings.current().seerrUrl) ?: return@withContext "Wpisz adres i klucz API"
         runCatching { client.version() }.fold({ null }, { "Brak połączenia: ${it.message}" })
     }
 
+    /** Profil Emby, z którego Dom bierze dane (w trybie gościa – profil gościa). */
+    @Volatile var embyProfile: String? = null
+        set(value) {
+            if (field != value) { field = value; embyClient = null }
+        }
+
     private fun emby(url: String): Emby? {
         val key = secrets.get(SecretStore.EMBY_KEY)
         if (url.isBlank() || key.isNullOrBlank()) return null
-        val id = "$url|$key"
+        val id = "$url|$key|${embyProfile.orEmpty()}"
         embyClient?.let { (cachedId, client) -> if (cachedId == id) return client }
-        return Emby(url, key).also { embyClient = id to it }
+        return Emby(url, key, embyProfile).also { embyClient = id to it }
+    }
+
+    /** Profile w Emby (strona w telefonie). */
+    suspend fun embyProfiles(): List<String> = withContext(Dispatchers.IO) {
+        emby(settings.current().embyUrl)?.let { runCatching { it.userNames() }.getOrNull() }.orEmpty()
     }
 
     /** Przeplata listy z kilku serwisów, żeby żaden nie zdominował rzędu. */

@@ -66,6 +66,8 @@ fun StartScreen(
     feeds: Feeds,
     actions: MediaActions,
     updateState: UpdateState = UpdateState.Idle,
+    /** Tryb gościa: same ulubione aplikacje – bez kart, „Wszystkich” i przestawiania. */
+    guest: Boolean = false,
 ) {
     val firstApp = remember { FocusRequester() }
     // Po starcie fokus ląduje na pierwszej aplikacji, a nie w menu.
@@ -119,6 +121,7 @@ fun StartScreen(
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
       // Górna część zajmuje tylko wolne miejsce – rząd aplikacji na dole nigdy się nie spłaszcza.
       Column(Modifier.weight(1f).fillMaxWidth()) {
+       if (!guest) {
         // Ostatnio oglądany serial na pierwszym miejscu – on dostaje dużą kartę.
         val shows = library.showsWithNewEpisodes().sortedByDescending { it.watchedAt }
         // Najwyżej 3 pozycje: jedna duża „Dalej” i dwie mniejsze obok (reszta w Serialach).
@@ -163,6 +166,7 @@ fun StartScreen(
 
         ReadyRow(library, actions)
         // Reszta zostaje pusta – tu widać domek.
+       }
       }
 
         Box(Modifier.fillMaxWidth().padding(horizontal = EdgePadding), contentAlignment = Alignment.Center) {
@@ -198,7 +202,7 @@ fun StartScreen(
                         }
                     },
                     onLongClick = {
-                        if (moving == null) {
+                        if (moving == null && !guest) {
                             order = shown
                             moving = app.packageName
                             movingSince = SystemClock.uptimeMillis()
@@ -206,7 +210,7 @@ fun StartScreen(
                     },
                 )
             }
-            item(key = "all") {
+            if (!guest) item(key = "all") {
                 ActionCard(
                     modifier = Modifier.size(AppTileWidth, AppTileHeight).then(allAppsFocus?.let { Modifier.focusRequester(it) } ?: Modifier),
                     onClick = onOpenAllApps,

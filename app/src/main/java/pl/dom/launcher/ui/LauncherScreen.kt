@@ -23,6 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import pl.dom.launcher.update.UpdateState
@@ -71,6 +73,15 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     val scope = rememberCoroutineScope()
 
     val settings by app.settings.flow.collectAsStateWithLifecycle(initialValue = null)
+    val guest = settings?.guestMode == true
+    LaunchedEffect(guest, settings?.guestEmbyProfile) {
+        GuestMode.on.value = guest
+        val profile = if (guest) settings?.guestEmbyProfile?.takeIf { it.isNotBlank() } else null
+        if (app.media.embyProfile != profile) {
+            app.media.embyProfile = profile
+            runCatching { app.media.refresh() }
+        }
+    }
     val haStatus by app.ha.status.collectAsStateWithLifecycle()
     val haRecent by app.ha.recent.collectAsStateWithLifecycle()
     val haSummary by app.ha.summary.collectAsStateWithLifecycle()
@@ -82,11 +93,15 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     val feeds by app.media.feeds.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(TAB_START) }
+    LaunchedEffect(guest) { if (guest && tab == TAB_WATCHLIST) tab = TAB_START }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     // Wszystkie aplikacje: osobny ekran otwierany kafelkiem „Wszystkie” na Starcie.
     var showAllApps by rememberSaveable { mutableStateOf(false) }
     // Panel zębatki (z prawej, jak w Google TV).
     var showPanel by remember { mutableStateOf(false) }
+    // Tryb gościa: panel zębatki odblokowany PIN-em (do zamknięcia panelu i ustawień).
+    var panelUnlocked by remember { mutableStateOf(false) }
+    LaunchedEffect(showPanel) { if (!showPanel) panelUnlocked = false }
     var showGuestWifi by remember { mutableStateOf(false) }
     // Stan NAS-a z Seerr: co 30 s, gdy coś jest zamówione albo się pobiera, inaczej co 5 min.
     LaunchedEffect(Unit) {
@@ -103,6 +118,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     var houseBreathing by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         app.ha.notifications.collect {
+            if (GuestMode.active) return@collect
             houseWave++
             unreadSince = SystemClock.elapsedRealtime()
         }
@@ -313,10 +329,11 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                 },
                 brightnessLevel = settings?.houseBrightness ?: 3,
                 waveCount = houseWave,
-                breathing = houseBreathing,
+                breathing = houseBreathing && !guest,
                 breathEvery = settings?.breathEvery ?: 60,
                 mode = settings?.houseMode ?: HouseMode.FULL,
-                showHouse = idle || (tab == TAB_START && !showSettings && !showAllApps),
+                // Tryb gościa: bez domku (zostaje samo tło z drobinkami).
+                showHouse = !guest && (idle || (tab == TAB_START && !showSettings && !showAllApps)),
                 // Wielkość z ustawień; mniejszy domek idzie też trochę w górę, na środek wolnego miejsca.
                 layout = if (idle) Triple(drift.x, 0.14f + drift.y, 2.1f) else HouseSize.multiplier(settings?.houseSize ?: 3).let { m ->
                     Triple(0.5f, 0.15f + (1f - m) * 0.25f, 2.0f * m)
@@ -343,6 +360,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                     showNotifications = true
                     seenNotifications = System.currentTimeMillis()
                 },
+                guest = guest,
             )
             Spacer(Modifier.height(14.dp))
 
@@ -377,7 +395,10 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                 )
             } else {
                 Box(Modifier.padding(horizontal = EdgePadding)) {
-                    MainTabs(tabs = Tabs, selected = tab, onSelect = { tab = it }, focusRequesters = tabFocus)
+                    MainTabs(
+                        tabs = Tabs, selected = tab, onSelect = { tab = it }, focusRequesters = tabFocus,
+                        hidden = if (guest) setOf(TAB_WATCHLIST) else emptySet(),
+                    )
                 }
                 tabsState.SaveableStateProvider(tab) { when (tab) {
                     TAB_START -> StartScreen(
@@ -399,7 +420,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                             showAllApps = true
                         },
                         allAppsFocus = allAppsTile,
-                        updateState = updateState,
+                        updateState = if (guest) UpdateState.Idle else updateState,
+                        guest = guest,
                     )
                     TAB_WATCHLIST -> WatchlistScreen(library, feeds, actions)
                     TAB_MOVIES -> MoviesScreen(feeds, actions, searchReset, library)
@@ -468,6 +490,28 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             returnFocus = gearFocus,
             onClose = { showPanel = false },
         ) { first, _ ->
+            // Tryb gościa: bez PIN-u tylko Wi-Fi dla gości, reszta po wpisaniu PIN-u.
+            if (guest && !panelUnlocked) {
+                val guestSsid = settings?.guestSsid?.takeIf { ssid ->
+                    ssid.isNotBlank() && (settings?.guestSecurity == "nopass" || app.secrets.has(SecretStore.GUEST_WIFI))
+                }
+                if (guestSsid != null) {
+                    PanelRow(
+                        "Wi-Fi dla gości", "Kod QR do zeskanowania telefonem", Icons.Filled.Lock,
+                        { showPanel = false; showGuestWifi = true },
+                        modifier = Modifier.focusRequester(first), visible = showPanel,
+                    )
+                }
+                PinPad(
+                    focus = if (guestSsid == null) first else null,
+                    visible = showPanel,
+                    onPin = { pin ->
+                        val ok = pin == app.secrets.get(SecretStore.GUEST_PIN)
+                        if (ok) panelUnlocked = true else toast = "Zły PIN"
+                        ok
+                    },
+                )
+            } else {
             val items = settingsPanelItems(
                 onLauncher = {
                     showPanel = false
@@ -503,6 +547,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                     visible = showPanel,
                 )
             }
+            }
         }
 
         SidePanel(
@@ -520,12 +565,14 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             }
         }
 
-        NotificationPopup(
-            app.ha.notifications,
-            Modifier.align(Alignment.TopEnd).padding(top = 70.dp, end = 40.dp),
-        )
+        if (!guest) {
+            NotificationPopup(
+                app.ha.notifications,
+                Modifier.align(Alignment.TopEnd).padding(top = 70.dp, end = 40.dp),
+            )
+        }
 
-        if (idle && !blank) IdleScreen(haSummary, deepIdle)
+        if (idle && !blank) IdleScreen(haSummary, deepIdle, guest)
     }
 
 }
@@ -542,7 +589,7 @@ fun ComingSoon(text: String) {
  * Tekst jest przygaszony i co minutę zmienia miejsce, więc nic nie stoi długo w jednym punkcie (OLED).
  */
 @Composable
-private fun IdleScreen(ha: HaSummary?, deep: Boolean) {
+private fun IdleScreen(ha: HaSummary?, deep: Boolean, guest: Boolean = false) {
     val now by rememberNow()
     val shift by produceState(IntOffset.Zero) {
         while (true) {
@@ -561,7 +608,7 @@ private fun IdleScreen(ha: HaSummary?, deep: Boolean) {
             val parts = buildList {
                 ha?.outside?.let { add(listOfNotNull(ha.weatherIcon, it).joinToString(" ") + " na zewnątrz") }
                 ha?.inside?.let { add("$it w domu") }
-                ha?.peopleHome?.let { add(if (it == 0) "nikogo w domu" else "w domu: " + ha.namesHome.joinToString(", ").ifBlank { "$it" }) }
+                if (!guest) ha?.peopleHome?.let { add(if (it == 0) "nikogo w domu" else "w domu: " + ha.namesHome.joinToString(", ").ifBlank { "$it" }) }
             }
             if (parts.isNotEmpty()) {
                 Text(parts.joinToString("   ·   "), fontSize = 12.sp, color = Palette.Muted.copy(alpha = alpha))

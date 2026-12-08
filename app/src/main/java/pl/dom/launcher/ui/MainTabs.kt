@@ -46,6 +46,8 @@ fun MainTabs(
     selected: Int,
     onSelect: (Int) -> Unit,
     focusRequesters: List<FocusRequester>,
+    /** Zakładki do schowania (np. „Do obejrzenia” w trybie gościa). */
+    hidden: Set<Int> = emptySet(),
 ) {
     val currentSelected by rememberUpdatedState(selected)
     val select by rememberUpdatedState(onSelect)
@@ -63,6 +65,7 @@ fun MainTabs(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         tabs.forEachIndexed { index, title ->
+            if (index in hidden) return@forEachIndexed
             val isSelected = index == selected
             Surface(
                 onClick = { select(index) },

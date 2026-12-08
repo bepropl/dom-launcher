@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -214,22 +215,22 @@ private fun DetailContent(
                     Text(item.provider?.let { "▶  Oglądaj w $it" } ?: "▶  Oglądaj", fontSize = 11.sp)
                 }
             }
-            if (app.media.hasSeerr && nas?.status != 5) {
+            val guest by GuestMode.on.collectAsState()
+            if (!guest && app.media.hasSeerr && nas?.status != 5) {
                 OutlinedButton(onClick = {
                     when {
                         nas == null || nas.status == 4 -> actions.askNasRequest(
                             item.type, item.tmdbId, item.title,
                             seasons = d.seasons.keys.sorted(), seasonStatus = nasInfo?.second ?: emptyMap(),
                         )
-                        nas.downloading -> actions.say("Pobieram na NAS – ${nas.label ?: ""}")
-                        else -> actions.say("Już zamówione – Seerr szuka i pobiera, pojawi się na NAS-ie")
+                        else -> actions.askNasCancel(item.type, item.tmdbId, item.title)
                     }
                 }) {
                     Text(
                         when {
                             nas == null -> "Pobierz na NAS"
                             nas.status == 4 -> "Pobierz resztę na NAS"
-                            else -> nas.label ?: "Zamówione"
+                            else -> "${nas.label ?: "Zamówione"} · anuluj"
                         },
                         fontSize = 11.sp,
                     )
@@ -237,18 +238,19 @@ private fun DetailContent(
             }
             if (d.trailerKey != null) OutlinedButton(onClick = onTrailer) { Text("Zwiastun", fontSize = 11.sp) }
             // Przyciski zawsze w tym samym miejscu – zmienia się tylko napis, więc kursor nie ginie.
-            if (item.type == MediaType.TV) {
+            // Tryb gościa: tylko oglądanie i zwiastun.
+            if (!guest && item.type == MediaType.TV) {
                 OutlinedButton(onClick = { actions.menuForFollow(item.tmdbId, item.title, followed != null) }) {
                     Text(if (followed != null) "Obserwujecie ✓" else "Obserwuj…", fontSize = 11.sp)
                 }
             }
-            if (item.type == MediaType.MOVIE) {
+            if (!guest && item.type == MediaType.MOVIE) {
                 val watched = library.isWatched(MediaType.MOVIE, item.tmdbId)
                 OutlinedButton(onClick = { actions.toggleMovieWatched(item, watched) }) {
                     Text(if (watched) "Obejrzany ✓" else "Obejrzany", fontSize = 11.sp)
                 }
             }
-            OutlinedButton(onClick = {
+            if (!guest) OutlinedButton(onClick = {
                 if (followed != null) actions.explainFollowedOnList(followed.started)
                 else actions.toggleWatchlist(item.type, item.tmdbId, item.title, onList)
             }) {

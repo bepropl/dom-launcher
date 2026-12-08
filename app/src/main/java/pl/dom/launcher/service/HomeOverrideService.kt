@@ -35,7 +35,7 @@ class HomeOverrideService : AccessibilityService() {
         scope = MainScope().also { scope ->
             scope.launch {
                 LauncherApp.from(this@HomeOverrideService).ha.notifications.collect { n ->
-                    if (!AppVisibility.launcherVisible) popup.show(n)
+                    if (!AppVisibility.launcherVisible && !pl.dom.launcher.ui.GuestMode.active) popup.show(n)
                 }
             }
         }

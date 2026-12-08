@@ -93,6 +93,10 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
                     JSONObject().put("at", pl.dom.launcher.util.ErrorLog.format(e.at)).put("source", e.source).put("message", e.message)
                 },
             )))
+            session.uri == "/api/emby/profiles" -> json(
+                Response.Status.OK,
+                JSONObject().put("profiles", JSONArray(runBlocking { app.media.embyProfiles() })),
+            )
             post && session.uri == "/api/errors/clear" -> {
                 pl.dom.launcher.util.ErrorLog.clear()
                 ok()
@@ -319,6 +323,8 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
             .put("haUrl", s.haUrl)
             .put("embyUrl", s.embyUrl)
             .put("seerrUrl", s.seerrUrl)
+            .put("guestMode", s.guestMode)
+            .put("guestEmbyProfile", s.guestEmbyProfile)
             .put("favorites", JSONArray(favorites))
             .put("apps", JSONArray(all.map { JSONObject().put("pkg", it.packageName).put("label", it.label) }))
             .put("secrets", JSONObject().apply { SecretStore.ALL.forEach { put(it, app.secrets.has(it)) } })
@@ -333,6 +339,8 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
         if (body.has("haUrl")) s.setHaUrl(body.getString("haUrl"))
         if (body.has("embyUrl")) s.setEmbyUrl(body.getString("embyUrl"))
         if (body.has("seerrUrl")) s.setSeerrUrl(body.getString("seerrUrl"))
+        if (body.has("guestMode")) s.setGuestMode(body.optBoolean("guestMode"))
+        if (body.has("guestEmbyProfile")) s.setGuestEmbyProfile(body.optString("guestEmbyProfile"))
         body.optJSONArray("favorites")?.let { arr ->
             s.setFavorites((0 until arr.length()).map { arr.getString(it) })
         }

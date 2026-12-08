@@ -254,6 +254,16 @@ internal const val CONFIG_PAGE = """<!doctype html>
         <ul class="media" id="hiddenApps"></ul>
       </div>
       <div class="card">
+        <h2>Tryb gościa</h2>
+        <p class="hint">Dla telewizora np. w sypialni gościnnej: bez domku, osób w domu i powiadomień, tylko ulubione aplikacje, Filmy i Seriale do oglądania (bez zamawiania i list). Zębatka za PIN-em – bez niego tylko Wi-Fi dla gości. Ustawienie dotyczy tego telewizora.</p>
+        <label class="row"><input type="checkbox" id="guestMode" style="width:auto"> Włącz tryb gościa</label>
+        <label for="guest_pin">PIN do zębatki (4 cyfry) <span class="tag" id="has_guest_pin"></span></label>
+        <input id="guest_pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Puste = bez zmian">
+        <label for="guestEmbyProfile">Profil Emby dla gości</label>
+        <select id="guestEmbyProfile"><option value="">– jak zwykle –</option></select>
+        <p class="hint">Z tego profilu Dom bierze „Kontynuuj” i filmy z NAS-a w trybie gościa. Aplikację Emby na tym telewizorze zaloguj na ten sam profil.</p>
+      </div>
+      <div class="card">
         <h2>Wi-Fi dla gości</h2>
         <p class="hint">Na telewizorze: zębatka → „Wi-Fi dla gości” pokaże kod QR do zeskanowania aparatem. Hasło nie jest wyświetlane.</p>
         <label for="guestSsid">Nazwa sieci</label>
@@ -686,16 +696,35 @@ internal const val CONFIG_PAGE = """<!doctype html>
   el("haUrl").onchange = function () { saveField({ haUrl: el("haUrl").value.trim() }, "Zapisano adres – łączę…"); haPolls = 0; };
   el("embyUrl").onchange = function () { saveField({ embyUrl: el("embyUrl").value.trim() }); };
   el("seerrUrl").onchange = function () { saveField({ seerrUrl: el("seerrUrl").value.trim() }); };
+  el("guestMode").onchange = function () {
+    if (el("guestMode").checked && !(state.secrets && state.secrets.guest_pin)) {
+      toast("Najpierw ustaw PIN – bez niego nie wejdziesz do ustawień w trybie gościa");
+      el("guestMode").checked = false;
+      return;
+    }
+    saveField({ guestMode: el("guestMode").checked }, el("guestMode").checked ? "Tryb gościa włączony" : "Tryb gościa wyłączony");
+  };
+  el("guestEmbyProfile").onchange = function () { saveField({ guestEmbyProfile: el("guestEmbyProfile").value }); };
+  function loadEmbyProfiles(current) {
+    api("/api/emby/profiles").then(function (r) {
+      var sel = el("guestEmbyProfile");
+      sel.textContent = "";
+      var none = h("option", null, "– jak zwykle –"); none.value = ""; sel.appendChild(none);
+      (r.profiles || []).forEach(function (n) { var o = h("option", null, n); o.value = n; sel.appendChild(o); });
+      sel.value = current || "";
+    }).catch(function () {});
+  }
   function saveGuest() {
     saveField({ guest: { ssid: el("guestSsid").value.trim(), security: el("guestSecurity").value, hidden: el("guestHidden").checked } });
   }
   el("guestSsid").onchange = saveGuest;
   el("guestSecurity").onchange = saveGuest;
   el("guestHidden").onchange = saveGuest;
-  ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key"].forEach(function (name) {
+  ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key", "guest_pin"].forEach(function (name) {
     el(name).onchange = function () {
       var v = el(name).value.trim();
       if (!v) return;
+      if (name === "guest_pin" && (v.length !== 4 || !/^[0-9]+/.test(v) || isNaN(Number(v)))) { toast("PIN to 4 cyfry"); return; }
       var secrets = {}; secrets[name] = v;
       saveField({ secrets: secrets }, v === "-" ? "Usunięto klucz" : "Zapisano klucz ✓").then(function () { el(name).value = ""; });
     };
@@ -825,7 +854,9 @@ internal const val CONFIG_PAGE = """<!doctype html>
       el("haUrl").value = s.haUrl || "";
       el("embyUrl").value = s.embyUrl || "";
       el("seerrUrl").value = s.seerrUrl || "";
-      ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key"].forEach(function (name) { el("has_" + name).textContent = s.secrets[name] ? "zapisany ✓" : ""; });
+      ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key", "guest_pin"].forEach(function (name) { el("has_" + name).textContent = s.secrets[name] ? "zapisany ✓" : ""; });
+      el("guestMode").checked = !!s.guestMode;
+      loadEmbyProfiles(s.guestEmbyProfile);
       el("guestSsid").value = s.guest.ssid || "";
       el("guestSecurity").value = s.guest.security || "WPA";
       el("guestHidden").checked = !!s.guest.hidden;

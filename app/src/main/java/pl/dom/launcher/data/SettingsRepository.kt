@@ -31,6 +31,9 @@ data class LauncherSettings(
     val seerrUrl: String = "",
     /** Wielkość domku 1–5 (3 = domyślna). */
     val houseSize: Int = 3,
+    /** Tryb gościa (np. telewizor w sypialni gościnnej) i profil Emby gościa. */
+    val guestMode: Boolean = false,
+    val guestEmbyProfile: String = "",
     val houseMode: HouseMode,
     /** Serwisy, które macie – Filmy i Seriale pokazują tylko to, co jest w nich dostępne. */
     val providers: List<StreamingProvider>,
@@ -63,6 +66,8 @@ class SettingsRepository(private val context: Context) {
         val embyUrl = stringPreferencesKey("emby_url")
         val seerrUrl = stringPreferencesKey("seerr_url")
         val houseSize = intPreferencesKey("house_size")
+        val guestMode = intPreferencesKey("guest_mode")
+        val guestEmbyProfile = stringPreferencesKey("guest_emby_profile")
         val houseMode = stringPreferencesKey("house_mode")
         val providers = stringPreferencesKey("providers")
         val haConfig = stringPreferencesKey("ha_config")
@@ -92,6 +97,10 @@ class SettingsRepository(private val context: Context) {
     suspend fun setHaUrl(url: String) = context.dataStore.edit { it[Keys.haUrl] = url.trim().trimEnd('/') }
 
     suspend fun setSeerrUrl(url: String) = context.dataStore.edit { it[Keys.seerrUrl] = url.trim().trimEnd('/') }
+
+    suspend fun setGuestMode(on: Boolean) = context.dataStore.edit { it[Keys.guestMode] = if (on) 1 else 0 }
+
+    suspend fun setGuestEmbyProfile(name: String) = context.dataStore.edit { it[Keys.guestEmbyProfile] = name.trim() }
 
     suspend fun setHouseSize(level: Int) = context.dataStore.edit { it[Keys.houseSize] = level.coerceIn(1, 5) }
 
@@ -135,6 +144,8 @@ class SettingsRepository(private val context: Context) {
         embyUrl = this[Keys.embyUrl].orEmpty(),
         seerrUrl = this[Keys.seerrUrl].orEmpty(),
         houseSize = this[Keys.houseSize] ?: 3,
+        guestMode = (this[Keys.guestMode] ?: 0) == 1,
+        guestEmbyProfile = this[Keys.guestEmbyProfile].orEmpty(),
         houseMode = runCatching { HouseMode.valueOf(this[Keys.houseMode] ?: "FULL") }.getOrDefault(HouseMode.FULL),
         providers = this[Keys.providers].orEmpty().split('|').mapNotNull { entry ->
             val id = entry.substringBefore(':').toIntOrNull() ?: return@mapNotNull null

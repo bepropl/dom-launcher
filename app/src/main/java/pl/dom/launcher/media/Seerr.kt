@@ -94,6 +94,40 @@ class Seerr(baseUrl: String, private val apiKey: String) {
         return (info?.let(::parseMedia)) to seasons
     }
 
+    /**
+     * Anuluje zamówienie: usuwa zamówienia w Seerr, tytuł z Radarra/Sonarra (żeby przestał go szukać)
+     * i stan tytułu w Seerr. Każdy krok „na ile się da” – starsze wersje Seerr nie mają wszystkich.
+     */
+    fun cancel(type: MediaType, tmdbId: Int) {
+        val o = get(if (type == MediaType.MOVIE) "/movie/$tmdbId" else "/tv/$tmdbId", mapOf("language" to "pl"))
+        val info = o.optJSONObject("mediaInfo") ?: return
+        val mediaId = info.optInt("id")
+        val requests = info.optJSONArray("requests").mapObjects { r -> r.optInt("id").takeIf { it > 0 } }
+        var removed = 0
+        requests.forEach { id -> if (runCatching { send("DELETE", "/request/$id") }.isSuccess) removed++ }
+        if (mediaId > 0) {
+            runCatching { send("DELETE", "/media/$mediaId/file") }
+            runCatching { send("DELETE", "/media/$mediaId") }
+        }
+        if (requests.isNotEmpty() && removed == 0) throw HttpException(0, "Seerr nie pozwolił usunąć zamówienia")
+    }
+
+    private fun send(method: String, path: String) {
+        val conn = (URL(url(path)).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("X-Api-Key", apiKey)
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw HttpException(code, "HTTP $code")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** Zamówienie: film albo serial (seasons = null → wszystkie sezony). */
     fun request(type: MediaType, tmdbId: Int, seasons: List<Int>? = null) {
         val body = JSONObject().put("mediaType", if (type == MediaType.MOVIE) "movie" else "tv").put("mediaId", tmdbId)
