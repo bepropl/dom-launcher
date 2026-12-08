@@ -36,7 +36,7 @@ import org.json.JSONObject
 import pl.dom.launcher.LauncherApp
 
 /** Godziny do wyboru przy „Otworzyć rano o…?”. */
-private val CurtainTimes = listOf("6:30", "7:00", "7:30", "8:00", "8:30", "9:00", "9:30", "10:00")
+private val CurtainTimes = (12..24).map { half -> "${half / 2}:${if (half % 2 == 0) "00" else "30"}" } // 6:00 … 12:00 co pół godziny
 
 /**
  * Tryb gościa: kafelek „Zasłony” (po prawej, w miejscu domku).
@@ -60,7 +60,7 @@ fun GuestCurtains(modifier: Modifier = Modifier) {
         if (!app.ha.callService(domain, service, entity, data)) note = "Brak połączenia z Home Assistantem"
     }
 
-    var index by remember { mutableStateOf(2) } // 7:30
+    var index by remember { mutableStateOf(CurtainTimes.indexOf("7:30")) }
     var editing by remember { mutableStateOf(false) }
 
     Column(
