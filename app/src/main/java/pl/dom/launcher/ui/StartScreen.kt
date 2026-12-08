@@ -166,6 +166,11 @@ fun StartScreen(
 
         ReadyRow(library, actions)
         // Reszta zostaje pusta – tu widać domek.
+       } else {
+        // Tryb gościa: po prawej (tam, gdzie zwykle stoi domek) – zasłony w pokoju.
+        Box(Modifier.fillMaxSize().padding(end = EdgePadding + 40.dp), contentAlignment = Alignment.CenterEnd) {
+            GuestCurtains()
+        }
        }
       }
 
@@ -183,7 +188,9 @@ fun StartScreen(
         Spacer(Modifier.height(10.dp))
 
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(13.dp),
+            // Tryb gościa: ulubione wyśrodkowane (w salonie od lewej, pod kartami).
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (guest) Arrangement.spacedBy(13.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(13.dp),
             contentPadding = PaddingValues(horizontal = EdgePadding + 6.dp, vertical = 8.dp),
         ) {
             itemsIndexed(shown, key = { _, app -> app.packageName }) { index, app ->

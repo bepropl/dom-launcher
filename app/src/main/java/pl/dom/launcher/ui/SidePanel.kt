@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -216,25 +217,36 @@ fun ColumnScope.PinPad(focus: FocusRequester?, visible: Boolean, onPin: (String)
             if (!onPin(pin)) pin = ""
         }
     }
-    Text("Ustawienia – wpisz PIN", fontSize = 12.sp, color = Palette.Soft, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp))
-    Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        repeat(4) { i ->
-            Box(
-                Modifier.size(14.dp).background(if (i < pin.length) Palette.Amber else Palette.Card, CircleShape),
-            )
+    // Wszystko wyśrodkowane w panelu: napis, cztery kropki i równa klawiatura 3×4.
+    Column(
+        Modifier.fillMaxWidth().padding(top = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Ustawienia – wpisz PIN", fontSize = 13.sp, color = Palette.Text)
+        Row(Modifier.padding(top = 12.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            repeat(4) { i ->
+                Box(
+                    Modifier
+                        .size(14.dp)
+                        .background(if (i < pin.length) Palette.Amber else Color.Transparent, CircleShape)
+                        .border(1.5.dp, if (i < pin.length) Palette.Amber else Palette.Soft, CircleShape),
+                )
+            }
         }
-    }
-    val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "")
-    keys.chunked(3).forEachIndexed { r, line ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-            line.forEachIndexed { c, k ->
-                if (k.isEmpty()) {
-                    Spacer(Modifier.size(56.dp, 44.dp))
-                } else {
+        val keys = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK")
+        keys.chunked(3).forEachIndexed { r, line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(bottom = 12.dp)) {
+                line.forEachIndexed { c, k ->
                     Surface(
-                        onClick = { if (k == "⌫") pin = pin.dropLast(1) else type(k[0]) },
+                        onClick = {
+                            when (k) {
+                                "⌫" -> pin = pin.dropLast(1)
+                                "OK" -> if (pin.isNotEmpty() && !onPin(pin)) pin = ""
+                                else -> type(k[0])
+                            }
+                        },
                         modifier = Modifier
-                            .size(56.dp, 44.dp)
+                            .size(72.dp, 52.dp)
                             .then(if (r == 0 && c == 0 && focus != null) Modifier.focusRequester(focus) else Modifier)
                             .focusProperties { canFocus = visible }
                             .onPreviewKeyEvent { e ->
@@ -244,16 +256,18 @@ fun ColumnScope.PinPad(focus: FocusRequester?, visible: Boolean, onPin: (String)
                                     type('0' + digit); true
                                 } else false
                             },
-                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(10.dp)),
+                        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
                         colors = ClickableSurfaceDefaults.colors(
-                            containerColor = Palette.Card,
+                            containerColor = Color.Black.copy(alpha = 0.28f),
                             contentColor = Palette.Text,
                             focusedContainerColor = Palette.Text,
                             focusedContentColor = Palette.Bg,
                         ),
-                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
                     ) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(k, fontSize = 16.sp) }
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(k, fontSize = if (k == "OK") 13.sp else 18.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

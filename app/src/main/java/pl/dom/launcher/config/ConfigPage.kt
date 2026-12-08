@@ -86,6 +86,8 @@ internal const val CONFIG_PAGE = """<!doctype html>
   #login .card { text-align: center; }
   #pin { text-align: center; font-size: 28px; letter-spacing: .3em; }
   .hidden { display: none !important; }
+  body.guest .nonguest { display: none !important; }
+  body:not(.guest) .guestonly { display: none !important; }
   .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
 </style>
 </head>
@@ -111,7 +113,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
         <h2>Stan</h2>
         <div id="statusList"><p class="empty">Sprawdzam…</p></div>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>W skrócie</h2>
         <div id="counts" class="hint" style="margin:0"></div>
       </div>
@@ -138,17 +140,44 @@ internal const val CONFIG_PAGE = """<!doctype html>
           <div id="fOutside"></div>
           <div id="fInside"></div>
         </div>
-        <div class="card">
+        <div class="card nonguest">
           <h2>Osoby w domu</h2>
           <p class="hint">Zaznacz, kogo liczyć. Dotknij, żeby włączyć lub wyłączyć.</p>
           <div id="persons" class="chips"></div>
         </div>
-        <div class="card">
+        <div class="card nonguest">
           <h2>Światła na domku</h2>
           <p class="hint">Pokój na domku świeci, gdy włączone jest którekolwiek z jego świateł.</p>
           <div id="rooms"></div>
         </div>
-        <div class="card">
+        <div class="card guestonly">
+          <h2>Zasłony (tryb gościa)</h2>
+          <p class="hint">Na telewizorze gościa: „Zamknij zasłony” albo „Otworzyć rano o…?”. Otwiera Home Assistant – raz, o wybranej godzinie, także przy wyłączonym telewizorze.</p>
+          <div id="fCurtain"></div>
+          <div id="fCurtainTime"></div>
+          <div id="fCurtainPlan"></div>
+          <details>
+            <summary>Co dodać w Home Assistancie</summary>
+            <p class="hint">1. Pomocnik „Data i/lub godzina” (tylko godzina), np. input_datetime.zaslony_goscie. 2. Pomocnik „Przełącznik”, np. input_boolean.zaslony_goscie_plan. 3. Automatyzacja (w YAML, podmień encję zasłon):</p>
+            <pre>alias: Zasłony gościa – otwarcie o ustawionej godzinie
+mode: single
+triggers:
+  - trigger: time
+    at: input_datetime.zaslony_goscie
+conditions:
+  - condition: state
+    entity_id: input_boolean.zaslony_goscie_plan
+    state: "on"
+actions:
+  - action: cover.open_cover
+    target:
+      entity_id: cover.zaslony_pokoj_goscinny
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.zaslony_goscie_plan</pre>
+          </details>
+        </div>
+        <div class="card nonguest">
           <h2>Powiadomienia</h2>
           <p class="hint">Dymki na telewizorze z automatyzacji Home Assistanta.</p>
           <div id="fCamera"></div>
@@ -221,7 +250,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
         <p class="hint">Emby → Panel sterowania → Klucze API → Nowy klucz.</p>
         <div class="row"><button class="small" type="button" data-check="emby">Sprawdź połączenie</button><span class="hint" id="chk-emby" style="margin:0"></span></div>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>Seerr (zamawianie na NAS)</h2>
         <label for="seerrUrl">Adres</label>
         <input id="seerrUrl" placeholder="http://192.168.1.20:5055" autocomplete="off" inputmode="url">
@@ -248,7 +277,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
         <ul class="media" id="favs"></ul>
         <div id="fAddApp"></div>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>Ukryte aplikacje</h2>
         <p class="hint">Ukryte z listy „Wszystkie” na telewizorze. Dalej działają normalnie.</p>
         <ul class="media" id="hiddenApps"></ul>
@@ -307,7 +336,7 @@ internal const val CONFIG_PAGE = """<!doctype html>
   <nav>
     <button type="button" class="on" data-view="overview"><span class="ic">◉</span>Przegląd</button>
     <button type="button" data-view="home"><span class="ic">⌂</span>Dom</button>
-    <button type="button" data-view="watch"><span class="ic">▶</span>Oglądanie</button>
+    <button type="button" class="nonguest" data-view="watch"><span class="ic">▶</span>Oglądanie</button>
     <button type="button" data-view="links"><span class="ic">⚿</span>Połączenia</button>
     <button type="button" data-view="more"><span class="ic">⋯</span>Więcej</button>
   </nav>
@@ -494,6 +523,9 @@ internal const val CONFIG_PAGE = """<!doctype html>
       singleField(el("fWeather"), "Pogoda", d.weather, c.weather, "— brak —", function (v) { saveHa({ weather: v || "" }); });
       singleField(el("fOutside"), "Temperatura na zewnątrz", d.temps, c.outsideTemp, "— z pogody —", function (v) { saveHa({ outsideTemp: v || "" }); });
       singleField(el("fInside"), "Temperatura w domu", d.temps, c.insideTemp, "— brak —", function (v) { saveHa({ insideTemp: v || "" }); });
+      singleField(el("fCurtain"), "Zasłony w pokoju", d.covers, c.curtainCover, "— brak —", function (v) { saveHa({ curtainCover: v || "" }); });
+      singleField(el("fCurtainTime"), "Pomocnik z godziną", d.datetimes, c.curtainTime, "— brak —", function (v) { saveHa({ curtainTime: v || "" }); });
+      singleField(el("fCurtainPlan"), "Przełącznik „zaplanowane”", d.booleans, c.curtainPlan, "— brak —", function (v) { saveHa({ curtainPlan: v || "" }); });
       singleField(el("fCamera"), "Kamera do testu (opcjonalnie)", d.cameras, el("fCamera").dataset.value || null, "— bez obrazu —", function (v) {
         el("fCamera").dataset.value = v || "";
         loadHa(true);
@@ -851,6 +883,8 @@ internal const val CONFIG_PAGE = """<!doctype html>
   function loadState() {
     return api("/api/state").then(function (s) {
       state = s;
+      // Tryb gościa: tylko opcje używane przez ten telewizor.
+      document.body.classList.toggle("guest", !!s.guestMode);
       el("haUrl").value = s.haUrl || "";
       el("embyUrl").value = s.embyUrl || "";
       el("seerrUrl").value = s.seerrUrl || "";

@@ -16,6 +16,10 @@ data class HaConfig(
     val persons: List<String> = emptyList(),
     val rooms: Map<Int, List<String>> = emptyMap(),
     val certSha256: String? = null,
+    /** Tryb gościa – zasłony: encja zasłon, pomocnik z godziną (input_datetime) i „zaplanowane” (input_boolean). */
+    val curtainCover: String? = null,
+    val curtainTime: String? = null,
+    val curtainPlan: String? = null,
 ) {
     fun toJson(): String = JSONObject()
         .put("weather", weather ?: JSONObject.NULL)
@@ -24,6 +28,9 @@ data class HaConfig(
         .put("persons", JSONArray(persons))
         .put("rooms", JSONObject().apply { rooms.forEach { (k, v) -> put(k.toString(), JSONArray(v)) } })
         .put("certSha256", certSha256 ?: JSONObject.NULL)
+        .put("curtainCover", curtainCover ?: JSONObject.NULL)
+        .put("curtainTime", curtainTime ?: JSONObject.NULL)
+        .put("curtainPlan", curtainPlan ?: JSONObject.NULL)
         .toString()
 
     companion object {
@@ -46,7 +53,10 @@ data class HaConfig(
                 val persons = o.optJSONArray("persons")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
                 val roomsJson = o.optJSONObject("rooms")
                 val rooms = roomsJson?.let { parseRooms(it) }.orEmpty()
-                HaConfig(str("weather"), str("outsideTemp"), str("insideTemp"), persons, rooms, str("certSha256"))
+                HaConfig(
+                    str("weather"), str("outsideTemp"), str("insideTemp"), persons, rooms, str("certSha256"),
+                    curtainCover = str("curtainCover"), curtainTime = str("curtainTime"), curtainPlan = str("curtainPlan"),
+                )
             }.getOrDefault(HaConfig())
         }
     }

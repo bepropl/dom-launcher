@@ -82,6 +82,9 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
                             insideTemp = if (b.has("insideTemp")) pick("insideTemp") else c.insideTemp,
                             persons = b.optJSONArray("persons")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: c.persons,
                             rooms = b.optJSONObject("rooms")?.let { HaConfig.parseRooms(it) } ?: c.rooms,
+                            curtainCover = if (b.has("curtainCover")) pick("curtainCover") else c.curtainCover,
+                            curtainTime = if (b.has("curtainTime")) pick("curtainTime") else c.curtainTime,
+                            curtainPlan = if (b.has("curtainPlan")) pick("curtainPlan") else c.curtainPlan,
                         )
                     }
                 }
@@ -212,6 +215,9 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
             .put("persons", list { it.domain == "person" })
             .put("lights", list { it.domain == "light" || it.domain == "switch" })
             .put("cameras", list { it.domain == "camera" })
+            .put("covers", list { it.domain == "cover" })
+            .put("datetimes", list { it.domain == "input_datetime" })
+            .put("booleans", list { it.domain == "input_boolean" })
             .put("rooms", JSONArray(HouseRooms.names.toSortedMap().map { (id, name) -> JSONObject().put("id", id).put("name", name) }))
             .put("config", JSONObject(config.toJson()))
     }

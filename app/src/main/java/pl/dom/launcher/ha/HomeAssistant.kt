@@ -121,6 +121,7 @@ class HomeAssistant(
                 watched = buildSet {
                     c.weather?.let(::add); c.outsideTemp?.let(::add); c.insideTemp?.let(::add)
                     addAll(c.persons); c.rooms.values.forEach { addAll(it) }
+                    c.curtainCover?.let(::add); c.curtainTime?.let(::add); c.curtainPlan?.let(::add)
                 }
                 publishWatched()
             }
@@ -205,6 +206,7 @@ class HomeAssistant(
                 }
             },
         )
+        socketRef = socket
         try {
             var statesRequest = -1
             for (item in inbox) {
@@ -229,8 +231,25 @@ class HomeAssistant(
                 }
             }
         } finally {
+            if (socketRef === socket) socketRef = null
             socket.cancel()
         }
+    }
+
+    @Volatile private var socketRef: WebSocket? = null
+
+    /** Wywołanie usługi HA (np. cover.close_cover). False, gdy nie ma połączenia. */
+    fun callService(domain: String, service: String, entityId: String, data: JSONObject? = null): Boolean {
+        val socket = socketRef ?: return false
+        if (_status.value !is HaStatus.Connected) return false
+        val msg = JSONObject()
+            .put("type", "call_service")
+            .put("domain", domain)
+            .put("service", service)
+            .put("target", JSONObject().put("entity_id", entityId))
+        if (data != null) msg.put("service_data", data)
+        send(socket, msg)
+        return true
     }
 
     private fun send(socket: WebSocket, message: JSONObject): Int {

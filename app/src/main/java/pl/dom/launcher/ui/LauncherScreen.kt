@@ -512,6 +512,11 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                     },
                 )
             } else {
+            // Po dobrym PIN-ie klawiatura znika – kursor od razu na pierwszą pozycję menu, nie na zakładki.
+            if (guest) LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(60)
+                runCatching { first.requestFocus() }
+            }
             val items = settingsPanelItems(
                 onLauncher = {
                     showPanel = false
