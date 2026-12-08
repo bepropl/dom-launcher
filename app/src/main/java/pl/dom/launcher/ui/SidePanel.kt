@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.border
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -88,6 +89,8 @@ fun SidePanel(
 ) {
     val first = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+    // Strzałka w lewo zamyka panel tylko wtedy, gdy w panelu nie ma już nic po lewej (np. klawiatura PIN-u).
+    var leftMoved by remember { mutableStateOf(false) }
     // Kolejność ma znaczenie: najpierw zwalniamy kursor i stawiamy go na przycisku, potem chowamy panel.
     val close: () -> Unit = {
         focusManager.clearFocus(force = true)
@@ -122,7 +125,14 @@ fun SidePanel(
                     .focusGroup()
                     // Panel sam obsługuje Wstecz i strzałkę w lewo, zanim zrobi to system kursora.
                     .onPreviewKeyEvent { e ->
-                        val isClose = e.key == Key.Back || e.key == Key.Escape || e.key == Key.DirectionLeft
+                        if (e.key == Key.DirectionLeft) {
+                            when (e.type) {
+                                KeyEventType.KeyDown -> leftMoved = focusManager.moveFocus(FocusDirection.Left) || leftMoved
+                                KeyEventType.KeyUp -> { if (!leftMoved) close(); leftMoved = false }
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        val isClose = e.key == Key.Back || e.key == Key.Escape
                         when {
                             !isClose -> false
                             e.type == KeyEventType.KeyDown -> true
@@ -281,6 +291,19 @@ fun guestWifiQrText(ssid: String, password: String?, security: String, hidden: B
     val t = if (security == "nopass" || password.isNullOrEmpty()) "nopass" else security
     val p = if (t == "nopass") "" else "P:${esc(password!!)};"
     return "WIFI:T:$t;S:${esc(ssid)};$p${if (hidden) "H:true;" else ""};"
+}
+
+/** Sam kod QR Wi-Fi dla gości z podpisem (bez nazwy sieci i hasła na ekranie). */
+@Composable
+fun ColumnScope.GuestWifiQr(ssid: String, qrText: String) {
+    val qr = remember(qrText) { pl.dom.launcher.config.qrBitmap(qrText, 512) }
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Image(qr, contentDescription = "Kod QR sieci $ssid", modifier = Modifier.size(220.dp).clip(RoundedCornerShape(8.dp)))
+    }
+    Text(
+        "Wi-Fi dla gości – zeskanujcie aparatem w telefonie, połączy się samo.",
+        fontSize = 10.sp, color = Palette.Soft, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 10.dp),
+    )
 }
 
 /** Panel z dużym kodem QR sieci dla gości – samo SSID, bez hasła na ekranie. */

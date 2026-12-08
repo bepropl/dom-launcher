@@ -101,7 +101,9 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     var showPanel by remember { mutableStateOf(false) }
     // Tryb gościa: panel zębatki odblokowany PIN-em (do zamknięcia panelu i ustawień).
     var panelUnlocked by remember { mutableStateOf(false) }
-    LaunchedEffect(showPanel) { if (!showPanel) panelUnlocked = false }
+    // Wpisywanie PIN-u (po „Autoryzuj”); wszystko wraca do początku po zamknięciu panelu.
+    var pinEntry by remember { mutableStateOf(false) }
+    LaunchedEffect(showPanel) { if (!showPanel) { panelUnlocked = false; pinEntry = false } }
     var showGuestWifi by remember { mutableStateOf(false) }
     // Stan NAS-a z Seerr: co 30 s, gdy coś jest zamówione albo się pobiera, inaczej co 5 min.
     LaunchedEffect(Unit) {
@@ -495,22 +497,33 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
                 val guestSsid = settings?.guestSsid?.takeIf { ssid ->
                     ssid.isNotBlank() && (settings?.guestSecurity == "nopass" || app.secrets.has(SecretStore.GUEST_WIFI))
                 }
-                if (guestSsid != null) {
+                if (guestSsid != null && !pinEntry) {
+                    // Najpierw Wi-Fi dla gości (od razu kod QR), ustawienia dopiero po „Autoryzuj” i PIN-ie.
+                    val s = settings!!
+                    val qrText = remember(s.guestSsid, s.guestSecurity, s.guestHidden, showPanel) {
+                        guestWifiQrText(s.guestSsid, app.secrets.get(SecretStore.GUEST_WIFI), s.guestSecurity, s.guestHidden)
+                    }
+                    GuestWifiQr(guestSsid, qrText)
                     PanelRow(
-                        "Wi-Fi dla gości", "Kod QR do zeskanowania telefonem", Icons.Filled.Lock,
-                        { showPanel = false; showGuestWifi = true },
+                        "Autoryzuj", "Ustawienia po wpisaniu PIN-u", Icons.Filled.Lock,
+                        { pinEntry = true },
                         modifier = Modifier.focusRequester(first), visible = showPanel,
                     )
+                } else {
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(60)
+                        runCatching { first.requestFocus() }
+                    }
+                    PinPad(
+                        focus = first,
+                        visible = showPanel,
+                        onPin = { pin ->
+                            val ok = pin == app.secrets.get(SecretStore.GUEST_PIN)
+                            if (ok) panelUnlocked = true else toast = "Zły PIN"
+                            ok
+                        },
+                    )
                 }
-                PinPad(
-                    focus = if (guestSsid == null) first else null,
-                    visible = showPanel,
-                    onPin = { pin ->
-                        val ok = pin == app.secrets.get(SecretStore.GUEST_PIN)
-                        if (ok) panelUnlocked = true else toast = "Zły PIN"
-                        ok
-                    },
-                )
             } else {
             // Po dobrym PIN-ie klawiatura znika – kursor od razu na pierwszą pozycję menu, nie na zakładki.
             if (guest) LaunchedEffect(Unit) {
