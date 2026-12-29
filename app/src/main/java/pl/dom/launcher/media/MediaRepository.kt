@@ -797,7 +797,7 @@ class MediaRepository(
             .sortedByDescending { it.value.addedAt }
             .take(20)
         _recentNas.value.forEach { recentCache.putIfAbsent(nasKey(it.type, it.tmdbId), it) }
-        val missing = fresh.map { it.key }.filter { it !in recentCache }.parallel { key ->
+        val missing = fresh.map { it.key }.filter { !recentCache.containsKey(it) }.parallel { key ->
             val (t, id) = key.split(':')
             tmdb.basic(MediaType.valueOf(t), id.toInt())
         }.filterNotNull()
