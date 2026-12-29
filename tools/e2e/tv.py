@@ -94,11 +94,12 @@ def box(n):
 
 def go(target, moves=("DPAD_DOWN",), limit=14):
     """Prowadzi kursor strzałkami do elementu z tekstem target; gdy go nie widać, naciska kolejne moves."""
-    last, stuck, hidden, across = None, 0, 0, None
+    last, stuck, hidden, across, trace = None, 0, 0, None, []
     for _ in range(limit + 8):
         tree = nodes()
         f = [n for n in tree.iter() if n.get("focused") == "true"]
         here = f[-1] if f else None
+        trace.append(" | ".join(texts(here))[:30] if here is not None else "(nic)")
         if here is not None and target in " | ".join(texts(here)):
             return True
         found = [n for n in tree.iter() if n.get("focusable") == "true" and target in " | ".join(texts(n))]
@@ -117,6 +118,7 @@ def go(target, moves=("DPAD_DOWN",), limit=14):
         across = "DPAD_RIGHT" if dx > 0 else "DPAD_LEFT"
         along = "DPAD_DOWN" if dy > 0 else "DPAD_UP"
         key(across if level != (stuck % 2 == 1) else along)
+    print("    droga kursora:", " > ".join(trace))
     print("    kursor jest na:", focused()[:200], "| ekran:", screen()[:600])
     shot("kursor")
     return False
