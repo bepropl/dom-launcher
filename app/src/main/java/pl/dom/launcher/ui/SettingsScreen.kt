@@ -157,7 +157,7 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
                     Button(modifier = if (m == mode) Modifier.focusRequester(firstButton) else Modifier, onClick = {
                         when {
                             m == mode -> Unit
-                            !hasPin && m != TvMode.HOME -> onMessage("Najpierw ustaw PIN w telefonie: Więcej → Tryb telewizora")
+                            !app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN) && m != TvMode.HOME -> onMessage("Najpierw ustaw PIN w telefonie: Więcej → Tryb telewizora")
                             m == TvMode.TRAVEL -> onMenu(
                                 MenuRequest(
                                     "Tryb podróżny usunie z tego telewizora klucze i adresy Home Assistanta, Emby i Seerr, Wi-Fi dla gości, wybór serwisów oraz Wasze listy. Listy możesz wcześniej zapisać w telefonie (Kopia zapasowa).",
