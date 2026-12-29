@@ -94,7 +94,7 @@ def box(n):
 
 def go(target, moves=("DPAD_DOWN",), limit=14):
     """Prowadzi kursor strzałkami do elementu z tekstem target; gdy go nie widać, naciska kolejne moves."""
-    last, stuck, hidden = None, 0, 0
+    last, stuck, hidden, across = None, 0, 0, None
     for _ in range(limit + 8):
         tree = nodes()
         f = [n for n in tree.iter() if n.get("focused") == "true"]
@@ -105,7 +105,8 @@ def go(target, moves=("DPAD_DOWN",), limit=14):
         if here is None or not found:
             if hidden >= limit:
                 break
-            key(moves[min(hidden, len(moves) - 1)])
+            # Schował się przy przewijaniu rzędu: dalej w tę samą stronę.
+            key(across or moves[min(hidden, len(moves) - 1)])
             hidden += 1
             continue
         a, b = box(here), box(min(found, key=lambda n: (box(n)[2] - box(n)[0]) * (box(n)[3] - box(n)[1])))
