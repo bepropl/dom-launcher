@@ -104,8 +104,6 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         val hasPin = app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN)
-        // Przyciski trybu są, gdy jest PIN (albo tryb już włączony).
-        val modeButtons = hasPin || settings?.limited == true
         Text("Ustawienia", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
 
         Section {
@@ -153,23 +151,22 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
             fun switch(m: TvMode) {
                 scope.launch { runCatching { app.travel.setMode(m) }.onFailure { onMessage(it.message ?: "Nie udało się zmienić trybu") } }
             }
-            if (modeButtons) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    listOf(TvMode.HOME to "Domowy", TvMode.GUEST to "Gościa", TvMode.TRAVEL to "Podróżny").forEach { (m, label) ->
-                        // Kursor zaczyna pod kodem QR, żeby kod i PIN były od razu widoczne.
-                        Button(modifier = if (m == mode) Modifier.focusRequester(firstButton) else Modifier, onClick = {
-                            when {
-                                m == mode -> Unit
-                                m == TvMode.TRAVEL -> onMenu(
-                                    MenuRequest(
-                                        "Tryb podróżny usunie z tego telewizora klucze i adresy Home Assistanta, Emby i Seerr, Wi-Fi dla gości, wybór serwisów oraz Wasze listy. Listy możesz wcześniej zapisać w telefonie (Kopia zapasowa).",
-                                        listOf(MenuAction("Anuluj") {}, MenuAction("Włącz i usuń") { switch(m) }),
-                                    ),
-                                )
-                                else -> switch(m)
-                            }
-                        }) { Text(if (m == mode) "✓ $label" else label, fontSize = 11.sp) }
-                    }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(TvMode.HOME to "Domowy", TvMode.GUEST to "Gościa", TvMode.TRAVEL to "Podróżny").forEach { (m, label) ->
+                    // Kursor zaczyna pod kodem QR, żeby kod i PIN były od razu widoczne.
+                    Button(modifier = if (m == mode) Modifier.focusRequester(firstButton) else Modifier, onClick = {
+                        when {
+                            m == mode -> Unit
+                            !hasPin && m != TvMode.HOME -> onMessage("Najpierw ustaw PIN w telefonie: Więcej → Tryb telewizora")
+                            m == TvMode.TRAVEL -> onMenu(
+                                MenuRequest(
+                                    "Tryb podróżny usunie z tego telewizora klucze i adresy Home Assistanta, Emby i Seerr, Wi-Fi dla gości, wybór serwisów oraz Wasze listy. Listy możesz wcześniej zapisać w telefonie (Kopia zapasowa).",
+                                    listOf(MenuAction("Anuluj") {}, MenuAction("Włącz i usuń") { switch(m) }),
+                                ),
+                            )
+                            else -> switch(m)
+                        }
+                    }) { Text(if (m == mode) "✓ $label" else label, fontSize = 11.sp) }
                 }
             }
         }
@@ -208,7 +205,7 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
                 else "Włącz usługę „Dom – ekran główny” w Ułatwieniach dostępu. Wtedy Home i włączenie telewizora zawsze otworzą Dom (jak „Override” w Projectivy).",
                 fontSize = 10.sp, color = if (overrideOn) Palette.Ok else Palette.Soft,
             )
-            Button(modifier = if (modeButtons) Modifier else Modifier.focusRequester(firstButton), onClick = {
+            Button(onClick = {
                 runCatching {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
