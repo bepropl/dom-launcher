@@ -8,7 +8,8 @@
 
 # Usługa ułatwień dostępu, odbiornik aktualizacji i aktywności są w manifeście (R8 je zachowuje),
 # ale na wszelki wypadek nie zmieniamy nazw klas aplikacji – łatwiejsze logi błędów.
--keepnames class pl.dom.launcher.** { *; }
+# Zwykłe -keepnames wyłączało przy okazji optymalizację całego kodu Doma.
+-keep,allowshrinking,allowoptimization class pl.dom.launcher.** { *; }
 
 # NanoHTTPD (strona konfiguracji w telefonie).
 -keep class fi.iki.elonen.** { *; }

@@ -49,6 +49,8 @@ fun HouseWallpaper(
     waveCount: Int = 0,
     breathing: Boolean = false,
     breathEvery: Int = 60,
+    /** False = domek stoi (np. zasłonięty podglądem tytułu) i nic nie liczy. */
+    active: Boolean = true,
 ) {
     if (mode == HouseMode.OFF) {
         Box(modifier)
@@ -86,6 +88,7 @@ fun HouseWallpaper(
     }
     val pacer = remember { FramePacer() }
     pacer.fps = fps
+    LaunchedEffect(active) { pacer.active = active }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     AndroidView(
@@ -104,16 +107,16 @@ fun HouseWallpaper(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> { pacer.view?.onResume(); pacer.start() }
-                Lifecycle.Event.ON_PAUSE -> { pacer.stop(); pacer.view?.onPause() }
+                Lifecycle.Event.ON_RESUME -> { pacer.view?.onResume(); pacer.resumed = true }
+                Lifecycle.Event.ON_PAUSE -> { pacer.resumed = false; pacer.view?.onPause() }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) pacer.start()
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) pacer.resumed = true
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            pacer.stop()
+            pacer.resumed = false
             pacer.view = null
         }
     }
@@ -133,15 +136,19 @@ private class FramePacer {
         }
     }
 
-    fun start() {
-        if (running) return
-        running = true
-        handler.post(tick)
-    }
+    /** Launcher jest na ekranie. */
+    var resumed = false
+        set(value) { field = value; update() }
+    /** Domek jest widoczny. */
+    var active = true
+        set(value) { field = value; update() }
 
-    fun stop() {
-        running = false
+    private fun update() {
+        val run = resumed && active
+        if (run == running) return
+        running = run
         handler.removeCallbacks(tick)
+        if (run) handler.post(tick)
     }
 }
 

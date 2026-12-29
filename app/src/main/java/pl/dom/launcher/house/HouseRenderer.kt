@@ -82,7 +82,7 @@ class HouseRenderer(private val model: HouseModel) : GLSurfaceView.Renderer {
     @Volatile var breathing = false
     /** Odstęp między oddechami w sekundach. */
     @Volatile var breathEvery = 60f
-    private var seenWave = 0
+    private var seenWave = -1
     private var waveStart = -100f
     private var breathStart = 0f
     private var uWave = 0; private var uBreath = 0
@@ -215,6 +215,8 @@ class HouseRenderer(private val model: HouseModel) : GLSurfaceView.Renderer {
         GLES20.glUniform1f(uOff, curY)
         GLES20.glUniform1f(uOffX, curX)
         GLES20.glUniform1f(uBright, brightness)
+        // Nowy domek (np. po czarnym ekranie) nie powtarza fali za stare powiadomienie.
+        if (seenWave < 0) seenWave = waveCount
         if (waveCount != seenWave) { seenWave = waveCount; waveStart = time }
         val waveT = (time - waveStart) / 2.4f
         GLES20.glUniform1f(uWave, if (waveT in 0f..1f) waveT else -1f)

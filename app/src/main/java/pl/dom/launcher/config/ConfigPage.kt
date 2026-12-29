@@ -199,32 +199,33 @@ actions:
 
     <!-- OGLĄDANIE -->
     <section class="view" id="v-watch">
-      <div class="card">
+      <div class="card nonguest">
         <h2>Szukaj</h2>
         <input id="q" type="search" placeholder="Tytuł serialu lub filmu" autocomplete="off" aria-label="Szukaj">
         <ul class="media" id="results"></ul>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>Obserwowane seriale</h2>
         <p class="hint">„Obejrzane do” – ostatni odcinek, który widzieliście (S0 E0 = jeszcze nie zaczęte).</p>
         <ul class="media" id="shows"></ul>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>Do obejrzenia</h2>
         <ul class="media" id="watchlist"></ul>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>Obejrzane filmy</h2>
         <p class="hint">Historia – z niej powstaje rząd „Bo oglądaliście…”.</p>
         <ul class="media" id="history"></ul>
       </div>
-      <div class="card">
+      <div class="card nonguest">
         <h2>Ukryte z polecanych</h2>
         <p class="hint">Tytuły oznaczone na telewizorze „Nie interesuje mnie”.</p>
         <ul class="media" id="hiddenTitles"></ul>
       </div>
       <div class="card">
         <h2>Wasze serwisy</h2>
+        <p class="hint guestonly">Ranking dla gości pokazuje tylko tytuły z zaznaczonych serwisów, których aplikacja jest na tym telewizorze. Gdy nic nie zaznaczysz, liczą się wszystkie zainstalowane.</p>
         <p class="hint" id="provMsg">Dotknij serwisu, żeby go włączyć lub wyłączyć.</p>
         <div id="providers" class="chips"></div>
       </div>
@@ -336,7 +337,7 @@ actions:
   <nav>
     <button type="button" class="on" data-view="overview"><span class="ic">◉</span>Przegląd</button>
     <button type="button" data-view="home"><span class="ic">⌂</span>Dom</button>
-    <button type="button" class="nonguest" data-view="watch"><span class="ic">▶</span>Oglądanie</button>
+    <button type="button" data-view="watch"><span class="ic">▶</span>Oglądanie</button>
     <button type="button" data-view="links"><span class="ic">⚿</span>Połączenia</button>
     <button type="button" data-view="more"><span class="ic">⋯</span>Więcej</button>
   </nav>

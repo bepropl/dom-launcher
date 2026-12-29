@@ -41,13 +41,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.os.SystemClock
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import android.content.Intent
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +56,7 @@ import kotlinx.coroutines.launch
 import pl.dom.launcher.LauncherApp
 import pl.dom.launcher.data.AppsRepository
 import pl.dom.launcher.data.HouseMode
+import pl.dom.launcher.data.LauncherSettings
 import pl.dom.launcher.ha.summarize
 import pl.dom.launcher.data.TvApp
 import pl.dom.launcher.data.SecretStore
@@ -65,23 +67,17 @@ private const val TAB_START = 0
 private const val TAB_WATCHLIST = 1
 private const val TAB_MOVIES = 2
 private const val TAB_SHOWS = 3
+/** Godzina; tylko w wersji do testów na emulatorze jest krótsza. */
+private const val HOUR_MS = pl.dom.launcher.BuildConfig.HOUR_MS
 
 @Composable
-fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
+fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
     val context = LocalContext.current
     val app = remember { LauncherApp.from(context) }
     val scope = rememberCoroutineScope()
 
-    val settings by app.settings.flow.collectAsStateWithLifecycle(initialValue = null)
+    val settings by app.settings.flow.collectAsStateWithLifecycle<LauncherSettings?>(initialValue = initial)
     val guest = settings?.guestMode == true
-    LaunchedEffect(guest, settings?.guestEmbyProfile) {
-        GuestMode.on.value = guest
-        val profile = if (guest) settings?.guestEmbyProfile?.takeIf { it.isNotBlank() } else null
-        if (app.media.embyProfile != profile) {
-            app.media.embyProfile = profile
-            runCatching { app.media.refresh() }
-        }
-    }
     val haStatus by app.ha.status.collectAsStateWithLifecycle()
     val haRecent by app.ha.recent.collectAsStateWithLifecycle()
     val haSummary by app.ha.summary.collectAsStateWithLifecycle()
@@ -105,12 +101,22 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     var pinEntry by remember { mutableStateOf(false) }
     LaunchedEffect(showPanel) { if (!showPanel) { panelUnlocked = false; pinEntry = false } }
     var showGuestWifi by remember { mutableStateOf(false) }
-    // Stan NAS-a z Seerr: co 30 s, gdy coś jest zamówione albo się pobiera, inaczej co 5 min.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val busy = app.media.nas.value.values.any { it.requested || it.downloading }
-            kotlinx.coroutines.delay(if (busy) 30_000L else 5 * 60_000L)
-            if (app.media.hasSeerr) runCatching { app.media.refreshNas() }
+    // Po starcie bez sieci: listy i aktualizacje próbujemy pobrać znowu, gdy Dom jest na ekranie.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            launch {
+                // Stan NAS-a tylko wtedy, gdy Dom jest na ekranie – nie podczas filmu w innej aplikacji.
+                while (true) {
+                    runCatching { app.media.refreshNasIfDue() }
+                    delay(30_000)
+                }
+            }
+            while (true) {
+                delay(60_000)
+                runCatching { app.media.retryIfFailed() }
+                runCatching { app.updater.checkIfDue() }
+            }
         }
     }
     // Powiadomienie z HA: jedna fala przez domek, potem „oddychanie” raz na minutę, aż otworzycie
@@ -213,10 +219,13 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
         deepIdle = false
         blankByTime = false
         if (!idle) return@LaunchedEffect
-        delay(2 * 3600_000L)
-        deepIdle = true
+        // Dwa niezależne odliczania: „czarny ekran po 1 h” ma zadziałać po godzinie, a nie po przygaszeniu.
+        launch {
+            delay(2 * HOUR_MS)
+            deepIdle = true
+        }
         if (blankHours > 0) {
-            delay((blankHours * 3600_000L - 2 * 3600_000L).coerceAtLeast(0))
+            delay(blankHours * HOUR_MS)
             blankByTime = true
         }
     }
@@ -237,7 +246,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             value = IntOffset((-6..6).random(), (-4..4).random())
         }
     }
-    val uiAlpha by animateFloatAsState(if (idle) 0f else 1f, tween(1500), label = "uiAlpha")
+    // Czytane dopiero przy rysowaniu – inaczej animacja przebudowywałaby cały ekran w każdej klatce.
+    val uiAlpha = animateFloatAsState(if (idle) 0f else 1f, tween(1500), label = "uiAlpha")
     val tabsState = rememberSaveableStateHolder()
 
     val favoritePackages = settings?.favorites.orEmpty()
@@ -299,6 +309,9 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
         }
     }
 
+    // Menu jest osobnym oknem, więc w wygaszaczu po prostu je zamykamy.
+    LaunchedEffect(idle) { if (idle) menu = null }
+
     // Kafelek „Wszystkie” przenosi fokus na zakładkę Aplikacje. Gdyby fokus po prostu zniknął
     // razem z kafelkiem, trafiłby na pierwszą zakładkę (Start) i ekran od razu by wrócił.
     val tabFocus = remember { List(Tabs.size) { FocusRequester() } }
@@ -321,9 +334,11 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
 
     Box(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }) {
         // Domek nie rysuje się pod podglądem tytułu ani na czarnym ekranie (oszczędność i zwiastuny).
-        if (detailStack.isEmpty() && !blank) {
+        // Pod podglądem tylko się zatrzymuje, żeby po powrocie nie wczytywać go od nowa.
+        if (!blank) {
             HouseWallpaper(
                 Modifier.fillMaxSize(),
+                active = detailStack.isEmpty() || idle,
                 dim = when {
                     deepIdle -> 0.5f
                     idle -> 0.75f
@@ -347,7 +362,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             Modifier
                 .fillMaxSize()
                 .offset { pixelShift }
-                .alpha(uiAlpha)
+                .graphicsLayer { alpha = uiAlpha.value }
                 .padding(vertical = 22.dp),
         ) {
             TopBar(
@@ -432,6 +447,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             }
         }
 
+        // Wszystko nad ekranem głównym (podgląd, panele) też znika w wygaszaczu – ochrona OLED.
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha.value }) {
         toast?.let { message ->
             Box(Modifier.fillMaxSize().padding(bottom = 30.dp), contentAlignment = Alignment.BottomCenter) {
                 Text(
@@ -583,6 +600,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             }
         }
 
+        }
+
         if (!guest) {
             NotificationPopup(
                 app.ha.notifications,
@@ -593,13 +612,6 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
         if (idle && !blank) IdleScreen(haSummary, deepIdle, guest)
     }
 
-}
-
-@Composable
-fun ComingSoon(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 14.sp, color = Palette.Muted)
-    }
 }
 
 /**

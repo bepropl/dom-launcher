@@ -6,3 +6,5 @@ local.properties
 *.iml
 captures/
 .cxx/
+__pycache__/
+e2e-out/

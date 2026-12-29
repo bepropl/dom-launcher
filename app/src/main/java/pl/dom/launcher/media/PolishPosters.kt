@@ -21,12 +21,14 @@ class PolishPosters(context: Context, private val tmdb: Tmdb) {
     private val file = File(context.filesDir, "posters_pl.json")
     /** klucz „m123”/„t123” → „ścieżka|dzień” (pusta ścieżka = brak polskiej okładki). */
     private val cache = ConcurrentHashMap<String, String>()
-    @Volatile private var loaded = false
+    private var loaded = false
+    @Volatile private var changed = false
     private val limit = Semaphore(6)
 
     private fun key(type: MediaType, id: Int) = (if (type == MediaType.MOVIE) "m" else "t") + id
     private fun today() = System.currentTimeMillis() / 86_400_000L
 
+    @Synchronized
     private fun load() {
         if (loaded) return
         loaded = true
@@ -36,7 +38,10 @@ class PolishPosters(context: Context, private val tmdb: Tmdb) {
         }
     }
 
+    @Synchronized
     private fun save() {
+        if (!changed) return
+        changed = false
         runCatching { file.writeText(JSONObject(cache as Map<*, *>).toString()) }
     }
 
@@ -51,6 +56,7 @@ class PolishPosters(context: Context, private val tmdb: Tmdb) {
         }
         val found = runCatching { tmdb.polishPoster(type, id) }.getOrElse { return cache[k]?.substringBefore('|')?.ifEmpty { null } }
         cache[k] = (found ?: "") + "|" + today()
+        changed = true
         return found
     }
 
@@ -63,6 +69,14 @@ class PolishPosters(context: Context, private val tmdb: Tmdb) {
         }
         save()
         result
+    }
+
+    /** Okładki wielu tytułów naraz, z jednym zapisem na koniec (bez tych, które polskiej nie mają). */
+    suspend fun postersFor(keys: List<Pair<MediaType, Int>>): Map<Pair<MediaType, Int>, String> = withContext(Dispatchers.IO) {
+        load()
+        val found = coroutineScope { keys.map { (type, id) -> async { limit.withPermit { lookup(type, id) } } }.awaitAll() }
+        save()
+        keys.zip(found).mapNotNull { (k, path) -> path?.let { k to it } }.toMap()
     }
 
     /** Pojedynczy tytuł (np. przy dodawaniu do listy). */

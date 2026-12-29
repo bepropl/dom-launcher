@@ -113,38 +113,3 @@ fun NotificationCard(n: HaNotification) {
 }
 
 private val TimeOnly = SimpleDateFormat("HH:mm", Locale.forLanguageTag("pl-PL"))
-
-/** Lista ostatnich powiadomień (dzwonek w pasku u góry). */
-@Composable
-fun NotificationsDialog(recent: List<HaNotification>, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier
-                .width(380.dp)
-                .heightIn(max = 420.dp)
-                .background(Palette.Card, RoundedCornerShape(12.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("Powiadomienia", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (recent.isEmpty()) {
-                    Text("Brak powiadomień od włączenia telewizora.", fontSize = 11.sp, color = Palette.Muted)
-                }
-                recent.forEach { n ->
-                    Row {
-                        Text(TimeOnly.format(Date(n.at)), fontSize = 10.sp, color = Palette.Amber, modifier = Modifier.width(44.dp))
-                        Column {
-                            Text(n.title, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
-                            if (n.message.isNotBlank()) Text(n.message, fontSize = 10.sp, color = Palette.Soft)
-                        }
-                    }
-                }
-            }
-            Button(onClick = onDismiss) { Text("Zamknij", fontSize = 11.sp) }
-        }
-    }
-}

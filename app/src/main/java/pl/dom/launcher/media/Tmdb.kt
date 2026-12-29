@@ -17,8 +17,16 @@ class Tmdb(private val key: () -> String?) {
         val query = (mapOf("language" to "pl-PL") + params + (if (bearer) emptyMap() else mapOf("api_key" to k)))
             .entries.joinToString("&") { "${it.key}=${it.value.urlEncode()}" }
         val headers = if (bearer) mapOf("Authorization" to "Bearer $k") else emptyMap()
-        return httpGetJson("https://api.themoviedb.org/3$path?$query", headers)
+        slots.acquire()
+        try {
+            return httpGetJson("${pl.dom.launcher.BuildConfig.TMDB_API}$path?$query", headers)
+        } finally {
+            slots.release()
+        }
     }
+
+    /** Najwyżej tyle zapytań naraz – szybko, ale poniżej limitu TMDB. */
+    private val slots = java.util.concurrent.Semaphore(10)
 
     fun search(text: String): List<MediaItem> =
         get("/search/multi", mapOf("query" to text, "include_adult" to "false"))
@@ -221,8 +229,6 @@ class Tmdb(private val key: () -> String?) {
             ),
         ).optJSONArray("results").mapObjects { parseItem(it, type).copy(provider = provider.name) }
 
-    /** W którym z Waszych serwisów jest dany tytuł (abonament, Polska). */
-    fun providerFor(type: MediaType, id: Int, mine: List<StreamingProvider>): String? = availability(type, id, mine).provider
 
     fun availability(type: MediaType, id: Int, mine: List<StreamingProvider>): Availability {
         val path = if (type == MediaType.MOVIE) "/movie/$id/watch/providers" else "/tv/$id/watch/providers"

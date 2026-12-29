@@ -23,6 +23,9 @@ android {
         versionName = "0.1.$buildNumber"
         // Repozytorium, z którego launcher pobiera aktualizacje.
         buildConfigField("String", "UPDATE_REPO", "\"bepropl/dom-launcher\"")
+        // Testy na emulatorze (gałąź dev) podstawiają udawany serwer TMDB i krótszą „godzinę”.
+        buildConfigField("String", "TMDB_API", "\"${System.getenv("TMDB_API") ?: "https://api.themoviedb.org/3"}\"")
+        buildConfigField("long", "HOUR_MS", "${System.getenv("TEST_HOUR_MS") ?: "3600000"}L")
     }
 
     signingConfigs {
@@ -83,4 +86,9 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)
     implementation(libs.okhttp)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.json)
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

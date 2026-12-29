@@ -95,12 +95,39 @@ class Seerr(baseUrl: String, private val apiKey: String) {
     }
 
     /**
-     * Anuluje zamówienie: usuwa zamówienia w Seerr, tytuł z Radarra/Sonarra (żeby przestał go szukać)
-     * i stan tytułu w Seerr. Każdy krok „na ile się da” – starsze wersje Seerr nie mają wszystkich.
+     * Każe Seerr od razu sprawdzić w Radarze/Sonarze, co już się pobrało (sam robi to co kilka minut),
+     * i czeka na wynik. False = nie udało się sprawdzić.
      */
-    fun cancel(type: MediaType, tmdbId: Int) {
+    private fun rescan(type: MediaType): Boolean {
+        val job = if (type == MediaType.MOVIE) "radarr-scan" else "sonarr-scan"
+        if (runCatching { send("POST", "/settings/jobs/$job/run") }.isFailure) return false
+        repeat(SCAN_TRIES) {
+            Thread.sleep(SCAN_STEP_MS)
+            val jobs = runCatching { httpGetJsonArray(url("/settings/jobs"), mapOf("X-Api-Key" to apiKey)) }.getOrNull() ?: return false
+            val state = jobs.mapObjects { it }.firstOrNull { it.optString("id") == job } ?: return false
+            if (!state.optBoolean("running")) return true
+        }
+        return false
+    }
+
+    /**
+     * Anuluje zamówienie: usuwa zamówienia w Seerr, tytuł z Radarra/Sonarra (żeby przestał go szukać)
+     * i stan tytułu w Seerr. Usunięcie z Radarra/Sonarra kasuje też pliki, więc najpierw sprawdzamy,
+     * czy nic się jeszcze nie pobrało; bez pewności niczego nie ruszamy.
+     */
+    fun cancel(type: MediaType, tmdbId: Int, wasDownloading: Boolean = false) {
+        if (!rescan(type)) throw HttpException(0, "nie mogę sprawdzić, czy coś już się nie pobrało. Spróbuj za chwilę.")
         val o = get(if (type == MediaType.MOVIE) "/movie/$tmdbId" else "/tv/$tmdbId", mapOf("language" to "pl"))
         val info = o.optJSONObject("mediaInfo") ?: return
+        when (info.optInt("status")) {
+            5 -> throw HttpException(0, "tytuł jest już pobrany na NAS – nic nie skasowałem.")
+            4 -> throw HttpException(0, "część odcinków jest już na NAS-ie – nic nie skasowałem.")
+        }
+        // Przed chwilą się pobierało, a teraz pobierania nie ma: najpewniej właśnie się skończyło.
+        val downloading = (info.optJSONArray("downloadStatus")?.length() ?: 0) > 0
+        if (wasDownloading && !downloading) {
+            throw HttpException(0, "pobieranie właśnie się zakończyło – nic nie skasowałem.")
+        }
         val mediaId = info.optInt("id")
         val requests = info.optJSONArray("requests").mapObjects { r -> r.optInt("id").takeIf { it > 0 } }
         var removed = 0
@@ -126,6 +153,11 @@ class Seerr(baseUrl: String, private val apiKey: String) {
         } finally {
             conn.disconnect()
         }
+    }
+
+    private companion object {
+        const val SCAN_TRIES = 120
+        const val SCAN_STEP_MS = 1_000L
     }
 
     /** Zamówienie: film albo serial (seasons = null → wszystkie sezony). */

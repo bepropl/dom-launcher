@@ -25,6 +25,9 @@ class AppsRepository(private val context: Context) {
     private val _apps = MutableStateFlow<List<TvApp>>(emptyList())
     val apps: StateFlow<List<TvApp>> = _apps.asStateFlow()
 
+    /** Wczytane aplikacje: pakiet → (wersja i język, aplikacja). Banery wczytujemy znowu dopiero po aktualizacji aplikacji. */
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, TvApp>>()
+
     /** Wczytuje aplikacje widoczne na Google TV (kategoria LEANBACK_LAUNCHER). */
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
@@ -33,13 +36,16 @@ class AppsRepository(private val context: Context) {
             .distinctBy { it.activityInfo.packageName }
             .map { info ->
                 val activity = info.activityInfo
+                val updated = runCatching { pm.getPackageInfo(activity.packageName, 0).lastUpdateTime }.getOrDefault(0L)
+                val stamp = "$updated|${java.util.Locale.getDefault()}"
+                cache[activity.packageName]?.let { (known, app) -> if (updated > 0 && known == stamp) return@map app }
                 val banner = activity.loadBanner(pm) ?: activity.applicationInfo.loadBanner(pm)
                 TvApp(
                     packageName = activity.packageName,
                     label = info.loadLabel(pm).toString(),
                     banner = runCatching { banner?.toBitmap(320, 180)?.asImageBitmap() }.getOrNull(),
                     icon = runCatching { activity.loadIcon(pm).toBitmap(128, 128).asImageBitmap() }.getOrNull(),
-                )
+                ).also { cache[activity.packageName] = stamp to it }
             }
             .sortedBy { it.label.lowercase() }
     }
@@ -54,20 +60,6 @@ class AppsRepository(private val context: Context) {
                 val label = norm(app.label)
                 label.length >= 3 && (wanted.contains(label) || label.contains(wanted))
             }
-    }
-
-    /**
-     * Próbuje otworzyć aplikację od razu z wyszukiwaniem tytułu (jeśli ją to obsługuje – globalne
-     * wyszukiwanie Android TV). Gdy nie – zwraca false i wtedy otwieramy aplikację normalnie.
-     */
-    fun launchSearch(packageName: String, query: String): Boolean {
-        val intent = Intent(Intent.ACTION_SEARCH)
-            .setPackage(packageName)
-            .putExtra(android.app.SearchManager.QUERY, query)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val handler = context.packageManager.queryIntentActivities(intent, 0).firstOrNull() ?: return false
-        if (!handler.activityInfo.exported) return false
-        return runCatching { context.startActivity(intent) }.isSuccess
     }
 
     fun launch(packageName: String): Boolean {
