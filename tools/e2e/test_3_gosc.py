@@ -64,12 +64,8 @@ wanted = ["Film 1001", "Film 1003", "Film 1006", "Film 1070"]
 check("ranking: zainstalowany serwis i Emby", all(w in s for w in wanted), s[:500])
 check("ranking: bez tytułów z serwisów, których tu nie ma", "Film 1000" not in s and "Film 1002" not in s and "Film 1005" not in s, s[:500])
 check("ranking: numery od nowa", all(f"#{i}" in s for i in (1, 2, 3, 4)) and "#5" not in s, re.findall(r"#\d+", s))
-open_tab("Seriale")
-s = screen()
-check("ranking seriali też przefiltrowany", "Serial 2001" in s and "Serial 2005" in s and "Serial 2000" not in s, s[:400])
-
 # Wyszukiwarka: film z Emby i film, którego tu nie ma.
-open_tab("Filmy")
+# Bez ponownego wchodzenia w Filmy: przy przewiniętej liście odczyt ekranu gubi napisy zakładek.
 go("⌕", ["DPAD_UP"], 5)
 key("DPAD_CENTER", pause=2)
 sh("input text film")
@@ -91,6 +87,10 @@ check("niedostępny film: bez „Oglądaj”", "Nie do obejrzenia na tym telewiz
 check("kursor nie ginie", "Wróć" in focused(), focused())
 key("DPAD_CENTER", pause=1.5)
 check("„Wróć” zamyka podgląd", "Nie do obejrzenia" not in screen())
+
+open_tab("Seriale")
+s = screen()
+check("ranking seriali też przefiltrowany", "Serial 2001" in s and "Serial 2005" in s and "Serial 2000" not in s, s[:400])
 
 # Po starcie nic z głównego profilu.
 ctl(clear_log=True)
