@@ -18,7 +18,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -258,6 +265,7 @@ private fun SearchSection(type: MediaType, actions: MediaActions, reset: Int) {
     var editing by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     LaunchedEffect(editing) {
         if (editing) {
             delay(60)
@@ -308,6 +316,16 @@ private fun SearchSection(type: MediaType, actions: MediaActions, reset: Int) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(field)
+                                // Pilot w telefonie (urządzenie „wirtualne”) nie wychodziłby strzałkami z pola tekstowego.
+                                .onPreviewKeyEvent { e ->
+                                    val direction = when (e.key) {
+                                        Key.DirectionDown -> FocusDirection.Down
+                                        Key.DirectionUp -> FocusDirection.Up
+                                        else -> return@onPreviewKeyEvent false
+                                    }
+                                    if (e.type == KeyEventType.KeyDown) focusManager.moveFocus(direction)
+                                    true
+                                }
                                 .focusProperties { canFocus = editing }
                                 .onFocusChanged { if (!it.isFocused && editing) editing = false },
                         )
