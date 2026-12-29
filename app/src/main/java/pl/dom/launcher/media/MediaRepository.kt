@@ -401,7 +401,7 @@ class MediaRepository(
             val base = trending ?: seerrClient?.let { popularInSeerr(type, it) } ?: known.await()
             val all = withProviders(base.map { it.copy(provider = it.provider ?: providerOf[it.tmdbId]) }, mine, limit = 100)
             // Dla wielu tytułów nie wiadomo, gdzie są (TMDB przerywa) – zostaje poprzednia lista i próbujemy znowu.
-            val unknown = all.count { it.provider == null && nasKey(it.type, it.tmdbId) !in providerCache }
+            val unknown = all.count { it.provider == null && !providerCache.containsKey(nasKey(it.type, it.tmdbId)) }
             if (s.guestMode && mine.isNotEmpty() && unknown > all.size / 4) return@withContext false
             // Gość widzi tylko to, co obejrzy na tym telewizorze – dla reszty nie szukamy okładek.
             val named = if (s.guestMode) all.watchable({ true }, ::onNas) else all
