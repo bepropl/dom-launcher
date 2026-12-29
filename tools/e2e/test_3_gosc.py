@@ -70,8 +70,7 @@ go("⌕", ["DPAD_UP"], 5)
 key("DPAD_CENTER", pause=2)
 sh("input text film")
 time.sleep(7)
-if "Wyniki" not in screen():
-    key("BACK", pause=2)
+key("BACK", pause=2)  # chowa klawiaturę, inaczej strzałki chodzą po niej
 check("wyniki wyszukiwania", wait("Wyniki", 10), screen()[:300])
 shot("gosc-szukaj")
 go("Film 1006", ["DPAD_DOWN"], 4)
