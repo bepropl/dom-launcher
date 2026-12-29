@@ -221,8 +221,10 @@ private fun NasMark(modifier: Modifier = Modifier) {
 @Composable
 fun rememberNas(type: MediaType, tmdbId: Int): NasState? {
     val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
-    val states by app.media.nas.collectAsState()
-    return states[nasKey(type, tmdbId)]
+    val states = app.media.nas.collectAsState()
+    // Karta przerysowuje się tylko, gdy zmieni się stan jej tytułu, a nie jakiegokolwiek.
+    val own by remember(type, tmdbId) { androidx.compose.runtime.derivedStateOf { states.value[nasKey(type, tmdbId)] } }
+    return own
 }
 
 /** Mały poziomy kafelek z miniaturą (np. „Czekacie na nowe odcinki”). */

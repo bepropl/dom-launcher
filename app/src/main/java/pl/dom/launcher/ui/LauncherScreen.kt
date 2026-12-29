@@ -41,7 +41,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.os.SystemClock
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import android.content.Intent
 import androidx.compose.ui.unit.IntOffset
@@ -254,7 +254,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             value = IntOffset((-6..6).random(), (-4..4).random())
         }
     }
-    val uiAlpha by animateFloatAsState(if (idle) 0f else 1f, tween(1500), label = "uiAlpha")
+    // Czytane dopiero przy rysowaniu – inaczej animacja przebudowywałaby cały ekran w każdej klatce.
+    val uiAlpha = animateFloatAsState(if (idle) 0f else 1f, tween(1500), label = "uiAlpha")
     val tabsState = rememberSaveableStateHolder()
 
     val favoritePackages = settings?.favorites.orEmpty()
@@ -341,9 +342,11 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
 
     Box(Modifier.fillMaxSize().onFocusChanged { anyFocus = it.hasFocus }) {
         // Domek nie rysuje się pod podglądem tytułu ani na czarnym ekranie (oszczędność i zwiastuny).
-        if ((detailStack.isEmpty() || idle) && !blank) {
+        // Pod podglądem tylko się zatrzymuje, żeby po powrocie nie wczytywać go od nowa.
+        if (!blank) {
             HouseWallpaper(
                 Modifier.fillMaxSize(),
+                active = detailStack.isEmpty() || idle,
                 dim = when {
                     deepIdle -> 0.5f
                     idle -> 0.75f
@@ -367,7 +370,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
             Modifier
                 .fillMaxSize()
                 .offset { pixelShift }
-                .alpha(uiAlpha)
+                .graphicsLayer { alpha = uiAlpha.value }
                 .padding(vertical = 22.dp),
         ) {
             TopBar(
@@ -453,7 +456,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
         }
 
         // Wszystko nad ekranem głównym (podgląd, panele) też znika w wygaszaczu – ochrona OLED.
-        Box(Modifier.fillMaxSize().alpha(uiAlpha)) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = uiAlpha.value }) {
         toast?.let { message ->
             Box(Modifier.fillMaxSize().padding(bottom = 30.dp), contentAlignment = Alignment.BottomCenter) {
                 Text(

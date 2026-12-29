@@ -18,8 +18,12 @@ class SecretStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
 
+    /** Odszyfrowane wartości w pamięci – Keystore jest wolny, a klucz TMDB jest potrzebny przy każdym zapytaniu. */
+    private val plain = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     @Synchronized
     fun put(name: String, value: String?) {
+        plain.remove(name)
         if (value.isNullOrBlank()) {
             prefs.edit().remove(name).apply()
             return
@@ -32,13 +36,14 @@ class SecretStore(context: Context) {
 
     @Synchronized
     fun get(name: String): String? {
+        plain[name]?.let { return it }
         val stored = prefs.getString(name, null) ?: return null
         return runCatching {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_SIZE))
             String(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE), Charsets.UTF_8)
-        }.getOrNull()
+        }.getOrNull()?.also { plain[name] = it }
     }
 
     fun has(name: String): Boolean = prefs.contains(name)

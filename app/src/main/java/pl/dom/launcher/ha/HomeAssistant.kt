@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -118,12 +119,14 @@ class HomeAssistant(
         }
         scope.launch {
             settings.flow.map { it.ha }.distinctUntilChanged().collect { c ->
+                val before = watched
                 watched = buildSet {
                     c.weather?.let(::add); c.outsideTemp?.let(::add); c.insideTemp?.let(::add)
                     addAll(c.persons); c.rooms.values.forEach { addAll(it) }
                     c.curtainCover?.let(::add); c.curtainTime?.let(::add); c.curtainPlan?.let(::add)
                 }
                 publishWatched()
+                if (watched != before && _status.value == HaStatus.Connected) socketRef?.let { subscribeWatched(it) }
             }
         }
         // Światła na domku: włączona lampa w pokoju rozjaśnia ten pokój.
@@ -208,7 +211,6 @@ class HomeAssistant(
         )
         socketRef = socket
         try {
-            var statesRequest = -1
             for (item in inbox) {
                 if (item is Throwable) throw item
                 val msg = JSONObject(item as String)
@@ -216,17 +218,21 @@ class HomeAssistant(
                     "auth_required" -> socket.send(JSONObject().put("type", "auth").put("access_token", token).toString())
                     "auth_invalid" -> throw IllegalStateException("Nieprawidłowy token")
                     "auth_ok" -> {
-                        statesRequest = send(socket, JSONObject().put("type", "get_states"))
-                        send(socket, JSONObject().put("type", "subscribe_events").put("event_type", "state_changed"))
+                        watchSubscription = -1
+                        subscribeWatched(socket)
                         send(socket, JSONObject().put("type", "subscribe_events").put("event_type", NOTIFY_EVENT))
                         _status.value = HaStatus.Connected
                         onConnected()
                     }
-                    "result" -> if (msg.optInt("id") == statesRequest && msg.optBoolean("success")) {
+                    "result" -> if (msg.optInt("id") == watchSubscription && !msg.optBoolean("success")) {
+                        // Starszy HA albo token bez uprawnień do wyzwalaczy: jak dawniej, zmiany wszystkich encji.
+                        watchSubscription = send(socket, JSONObject().put("type", "subscribe_events").put("event_type", "state_changed"))
+                    } else if (msg.optInt("id") == statesRequest && msg.optBoolean("success")) {
                         val list = msg.optJSONArray("result")
                         all.clear()
                         if (list != null) for (i in 0 until list.length()) parseState(list.getJSONObject(i))?.let { all[it.entityId] = it }
                         publishWatched()
+                        statesReceived.value++
                     }
                     "event" -> handleEvent(msg.optJSONObject("event") ?: continue)
                 }
@@ -253,6 +259,37 @@ class HomeAssistant(
         return true
     }
 
+    @Volatile private var statesRequest = -1
+    @Volatile private var watchSubscription = -1
+    private val statesReceived = MutableStateFlow(0)
+
+    /**
+     * Prosi HA o zmiany tylko tych encji, które widać na ekranie. HA potrafi wysyłać kilka zmian na sekundę
+     * (liczniki prądu itp.), a telewizor przetwarzałby je wszystkie także podczas filmu.
+     */
+    @Synchronized
+    private fun subscribeWatched(socket: WebSocket) {
+        if (watchSubscription >= 0) send(socket, JSONObject().put("type", "unsubscribe_events").put("subscription", watchSubscription))
+        watchSubscription = -1
+        val ids = watched
+        if (ids.isNotEmpty()) {
+            val trigger = JSONObject().put("platform", "state").put("entity_id", org.json.JSONArray(ids.toList()))
+            watchSubscription = send(socket, JSONObject().put("type", "subscribe_trigger").put("trigger", trigger))
+        }
+        statesRequest = send(socket, JSONObject().put("type", "get_states"))
+    }
+
+    /** Świeże stany wszystkich encji dla strony w telefonie (czeka najwyżej 3 s). */
+    suspend fun refreshStates() {
+        val socket = socketRef ?: return
+        if (_status.value != HaStatus.Connected) return
+        val before = statesReceived.value
+        statesRequest = send(socket, JSONObject().put("type", "get_states"))
+        kotlinx.coroutines.withTimeoutOrNull(3_000) { statesReceived.first { it != before } }
+    }
+
+    // Numery wiadomości muszą rosnąć, więc nadajemy numer i wysyłamy w jednym kroku.
+    @Synchronized
     private fun send(socket: WebSocket, message: JSONObject): Int {
         val id = ids.incrementAndGet()
         socket.send(message.put("id", id).toString())
@@ -266,6 +303,13 @@ class HomeAssistant(
     }
 
     private fun handleEvent(event: JSONObject) {
+        event.optJSONObject("variables")?.optJSONObject("trigger")?.let { trigger ->
+            val id = trigger.optString("entity_id")
+            val state = parseState(trigger.optJSONObject("to_state"))
+            if (state == null) all.remove(id) else all[id] = state
+            if (id in watched) publishWatched()
+            return
+        }
         val data = event.optJSONObject("data") ?: JSONObject()
         when (event.optString("event_type")) {
             "state_changed" -> {

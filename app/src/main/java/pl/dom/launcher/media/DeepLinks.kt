@@ -62,6 +62,7 @@ class DeepLinks(filesDir: File, private val tmdb: () -> Tmdb?) {
         return save(key, ids)
     }
 
+    @Synchronized
     private fun save(key: String, ids: Ids): Ids {
         cache[key] = ids
         runCatching {

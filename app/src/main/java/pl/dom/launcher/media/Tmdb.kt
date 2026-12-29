@@ -17,8 +17,16 @@ class Tmdb(private val key: () -> String?) {
         val query = (mapOf("language" to "pl-PL") + params + (if (bearer) emptyMap() else mapOf("api_key" to k)))
             .entries.joinToString("&") { "${it.key}=${it.value.urlEncode()}" }
         val headers = if (bearer) mapOf("Authorization" to "Bearer $k") else emptyMap()
-        return httpGetJson("${pl.dom.launcher.BuildConfig.TMDB_API}$path?$query", headers)
+        slots.acquire()
+        try {
+            return httpGetJson("${pl.dom.launcher.BuildConfig.TMDB_API}$path?$query", headers)
+        } finally {
+            slots.release()
+        }
     }
+
+    /** Najwyżej tyle zapytań naraz – szybko, ale poniżej limitu TMDB. */
+    private val slots = java.util.concurrent.Semaphore(10)
 
     fun search(text: String): List<MediaItem> =
         get("/search/multi", mapOf("query" to text, "include_adult" to "false"))

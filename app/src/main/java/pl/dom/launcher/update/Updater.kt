@@ -147,7 +147,10 @@ class Updater(private val context: Context) {
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         done += read
-                        if (total != null) _state.value = UpdateState.Downloading(info, done.toFloat() / total)
+                        // Ekran przerysowuje się przy każdej zmianie, więc wystarczą pełne procenty.
+                        if (total != null && done * 100 / total != (done - read) * 100 / total) {
+                            _state.value = UpdateState.Downloading(info, done.toFloat() / total)
+                        }
                     }
                 }
             }

@@ -138,7 +138,8 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
             post && session.uri == "/api/search" -> json(Response.Status.OK, search(body(session).optString("q")))
             post && session.uri == "/api/library" -> {
                 libraryAction(body(session))
-                refreshMedia()
+                // Sama zmiana na liście nie wymaga pobierania wszystkiego – tylko „Gotowe do oglądania” liczy się od nowa.
+                app.scope.launch { runCatching { if (app.media.hasSeerr) app.media.refreshNas() } }
                 json(Response.Status.OK, library())
             }
             get && session.uri == "/api/export" ->
@@ -204,6 +205,7 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
 
     private fun haInfo(): JSONObject = runBlocking {
         val config = app.settings.current().ha
+        app.ha.refreshStates()
         val states = app.ha.allStates().sortedBy { it.name.lowercase() }
         fun list(filter: (HaState) -> Boolean) = JSONArray(states.filter(filter).map {
             JSONObject().put("id", it.entityId).put("name", it.name).put("state", it.state + (it.unit?.let { u -> " $u" } ?: ""))
