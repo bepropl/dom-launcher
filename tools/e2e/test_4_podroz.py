@@ -25,6 +25,24 @@ def unlock():
     return Phone(m.group(1) + m.group(2)) if m else None
 
 
+def offline(on):
+    """Emulator ma też Ethernet, więc samo wyłączenie Wi-Fi nie odcina internetu."""
+    if on:
+        print(adb("root").strip())
+        adb("wait-for-device")
+        time.sleep(2)
+        sh("svc wifi disable; svc data disable; ip link set eth0 down")
+        time.sleep(4)
+        if "0% packet loss" in re.sub(r"\b100% packet loss", "", sh("ping -c 1 -W 2 10.0.2.2")):
+            # Bez roota: odcięcie sieci samemu Domowi.
+            print(sh(f"cmd connectivity set-chain3-enabled true; cmd connectivity set-package-networking-enabled false {PKG}"))
+        print(sh("id -u; ip -br addr; ping -c 1 -W 2 10.0.2.2 2>&1 | tail -3"))
+    else:
+        sh(f"cmd connectivity set-package-networking-enabled true {PKG}; cmd connectivity set-chain3-enabled false")
+        sh("ip link set eth0 up; svc wifi enable; svc data enable")
+        time.sleep(15)
+
+
 def confirm(option):
     """Okienko z pytaniem: pierwsze jest „Anuluj”."""
     check("pyta o potwierdzenie", "Anuluj" in focused(), focused())
@@ -143,19 +161,19 @@ ctl(clear_log=True)
 restart()
 time.sleep(6)
 check("po włączeniu nie pobiera rankingu od nowa", count("tmdb", "/trending") == 0, count("tmdb"))
-sh("svc wifi disable; svc data disable")
-time.sleep(3)
+ctl(clear_log=True)
+offline(True)
 restart()
 open_tab("Filmy")
 s = screen()
 shot("podroz-bez-sieci")
-check("bez internetu filmy dalej są, bez błędów", "Film 1001" in s and "nie odpowiada" not in s and "Brak" not in s and "2005" not in s, s[:300])
+check("bez internetu filmy dalej są, bez błędów", "Film 1001" in s and "nie odpowiada" not in s and "Brak połączenia" not in s and "2005" not in s, s[:300])
 go("Film 1001", ["DPAD_DOWN"], 5)
 key("DPAD_CENTER", pause=4)
 s = screen()
 check("podgląd bez internetu mówi po ludzku", "Brak połączenia z internetem" in s and "Spróbuj ponownie" in focused(), s[:300])
-sh("svc wifi enable; svc data enable")
-time.sleep(12)
+check("naprawdę nie było internetu", "Brak sieci" in s and count("tmdb") == 0, count("tmdb"))
+offline(False)
 key("DPAD_CENTER", pause=5)
 check("po powrocie internetu działa", wait("Oglądaj w Disney Plus", 20), screen()[:300])
 
