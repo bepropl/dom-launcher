@@ -66,30 +66,59 @@ def wait(text, seconds=30):
     return False
 
 
-def shot(name):
+def shot(name, small=True):
     with open(f"{OUT}/{name}.png", "wb") as f:
         f.write(adb("exec-out", "screencap", "-p", binary=True))
+    if small:
+        # Mały podgląd w dzienniku testu.
+        import base64, io
+        from PIL import Image
+        b = io.BytesIO()
+        Image.open(f"{OUT}/{name}.png").convert("RGB").resize((640, 360)).save(b, "JPEG", quality=45)
+        print(f"ZRZUT {name} {base64.b64encode(b.getvalue()).decode()}", flush=True)
 
 
 def brightness(name):
     """Udział pikseli wyraźnie jaśniejszych od czerni i średnia jasność zrzutu."""
     from PIL import Image
-    shot(name)
+    shot(name, small=False)
     im = Image.open(f"{OUT}/{name}.png").convert("L").resize((480, 270))
     px = list(im.getdata())
     return sum(p > 60 for p in px) / len(px), sum(px) / len(px)
 
 
-def go(target, moves, limit=14):
-    """Naciska kolejne kierunki, aż kursor stanie na elemencie z tekstem target."""
-    for i in range(limit):
-        if target in focused():
+def box(n):
+    x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds", "[0,0][0,0]")))
+    return x1, y1, x2, y2
+
+
+def go(target, moves=("DPAD_DOWN",), limit=14):
+    """Prowadzi kursor strzałkami do elementu z tekstem target; gdy go nie widać, naciska kolejne moves."""
+    last, stuck, hidden = None, 0, 0
+    for _ in range(limit + 8):
+        tree = nodes()
+        f = [n for n in tree.iter() if n.get("focused") == "true"]
+        here = f[-1] if f else None
+        if here is not None and target in " | ".join(texts(here)):
             return True
-        key(moves[min(i, len(moves) - 1)])
-    ok = target in focused()
-    if not ok:
-        print("    kursor jest na:", focused()[:200], "| ekran:", screen()[:600])
-    return ok
+        found = [n for n in tree.iter() if n.get("focusable") == "true" and target in " | ".join(texts(n))]
+        if here is None or not found:
+            if hidden >= limit:
+                break
+            key(moves[min(hidden, len(moves) - 1)])
+            hidden += 1
+            continue
+        a, b = box(here), box(min(found, key=lambda n: (box(n)[2] - box(n)[0]) * (box(n)[3] - box(n)[1])))
+        stuck = stuck + 1 if a == last else 0
+        last = a
+        dx, dy = (b[0] + b[2]) - (a[0] + a[2]), (b[1] + b[3]) - (a[1] + a[3])
+        level = min(a[3], b[3]) > max(a[1], b[1])
+        across = "DPAD_RIGHT" if dx > 0 else "DPAD_LEFT"
+        along = "DPAD_DOWN" if dy > 0 else "DPAD_UP"
+        key(across if level != (stuck % 2 == 1) else along)
+    print("    kursor jest na:", focused()[:200], "| ekran:", screen()[:600])
+    shot("kursor")
+    return False
 
 
 def check(name, ok, info=""):
@@ -152,11 +181,8 @@ def home():
 def open_settings():
     """Zębatka → Ustawienia launchera; zwraca połączenie ze stroną w telefonie."""
     home()
-    key("DPAD_UP", "DPAD_UP", "DPAD_UP", "DPAD_UP")
-    if not go("Ustawienia", ["DPAD_RIGHT"], 4):
-        key("DPAD_UP")
-        go("Ustawienia", ["DPAD_RIGHT"], 4)
-    key("DPAD_CENTER", pause=1)
+    go("Ustawienia", ["DPAD_UP"], 6)
+    key("DPAD_CENTER", pause=1.5)
     go("Ustawienia launchera", ["DPAD_UP"], 5)
     key("DPAD_CENTER", pause=2)
     m = re.search(r"PIN: (\d{3}) (\d{3})", screen())
@@ -169,10 +195,7 @@ def open_settings():
 
 def open_tab(name):
     home()
-    key("DPAD_UP", "DPAD_UP", "DPAD_UP", "DPAD_UP")
-    if "Ustawienia" in focused() or "Powiadomienia" in focused():
-        key("DPAD_DOWN")
-    ok = go(name, ["DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT", "DPAD_RIGHT"], 9)
+    ok = go(name, ["DPAD_UP"], 6)
     key("DPAD_CENTER", pause=1.5)
     return ok
 

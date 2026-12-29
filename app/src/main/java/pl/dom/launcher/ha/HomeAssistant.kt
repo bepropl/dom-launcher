@@ -199,7 +199,9 @@ class HomeAssistant(
             object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) { inbox.trySend(text) }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { inbox.trySend(t) }
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                // HA się wyłącza (np. restart po aktualizacji): bez odpowiedzi OkHttp czekałby jeszcze minutę.
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
                     inbox.trySend(IllegalStateException("Home Assistant zamknął połączenie"))
                 }
             },
