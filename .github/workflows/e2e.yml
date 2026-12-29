@@ -3,7 +3,7 @@ name: Test na emulatorze
 # Uruchamia Doma na emulatorze Android TV z udawanymi serwerami (tools/e2e) i steruje nim pilotem.
 on:
   push:
-    branches: [dev, praca]
+    branches: [dev]
   workflow_dispatch:
 
 permissions:

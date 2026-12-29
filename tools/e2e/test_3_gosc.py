@@ -57,6 +57,8 @@ check("i wrócić do aplikacji", focused() != "" and "Zaczęty" not in focused()
 open_tab("Filmy")
 wait("#1", 30)
 s = screen()
+go("Film 1006", ["DPAD_DOWN"], 4)  # drugi rząd wystaje poza ekran
+s += screen()
 shot("gosc-filmy")
 wanted = ["Film 1001", "Film 1003", "Film 1006", "Film 1070"]
 check("ranking: zainstalowany serwis i Emby", all(w in s for w in wanted), s[:500])
@@ -68,7 +70,7 @@ check("ranking seriali też przefiltrowany", "Serial 2001" in s and "Serial 2005
 
 # Wyszukiwarka: film z Emby i film, którego tu nie ma.
 open_tab("Filmy")
-go("Szukaj", ["DPAD_DOWN"], 3)
+go("⌕", ["DPAD_UP"], 5)
 key("DPAD_CENTER", pause=2)
 sh("input text film")
 time.sleep(7)
