@@ -56,6 +56,7 @@ import kotlinx.coroutines.launch
 import pl.dom.launcher.LauncherApp
 import pl.dom.launcher.data.AppsRepository
 import pl.dom.launcher.data.HouseMode
+import pl.dom.launcher.data.LauncherSettings
 import pl.dom.launcher.ha.summarize
 import pl.dom.launcher.data.TvApp
 import pl.dom.launcher.data.SecretStore
@@ -70,21 +71,13 @@ private const val TAB_SHOWS = 3
 private const val HOUR_MS = pl.dom.launcher.BuildConfig.HOUR_MS
 
 @Composable
-fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
+fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
     val context = LocalContext.current
     val app = remember { LauncherApp.from(context) }
     val scope = rememberCoroutineScope()
 
-    val settings by app.settings.flow.collectAsStateWithLifecycle(initialValue = null)
+    val settings by app.settings.flow.collectAsStateWithLifecycle<LauncherSettings?>(initialValue = initial)
     val guest = settings?.guestMode == true
-    LaunchedEffect(guest, settings?.guestEmbyProfile) {
-        GuestMode.on.value = guest
-        val profile = if (guest) settings?.guestEmbyProfile?.takeIf { it.isNotBlank() } else null
-        if (app.media.embyProfile != profile) {
-            app.media.embyProfile = profile
-            runCatching { app.media.refresh() }
-        }
-    }
     val haStatus by app.ha.status.collectAsStateWithLifecycle()
     val haRecent by app.ha.recent.collectAsStateWithLifecycle()
     val haSummary by app.ha.summary.collectAsStateWithLifecycle()
@@ -108,18 +101,17 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
     var pinEntry by remember { mutableStateOf(false) }
     LaunchedEffect(showPanel) { if (!showPanel) { panelUnlocked = false; pinEntry = false } }
     var showGuestWifi by remember { mutableStateOf(false) }
-    // Stan NAS-a z Seerr: co 30 s, gdy coś jest zamówione albo się pobiera, inaczej co 5 min.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val busy = app.media.nas.value.values.any { it.requested || it.downloading }
-            kotlinx.coroutines.delay(if (busy) 30_000L else 5 * 60_000L)
-            if (app.media.hasSeerr) runCatching { app.media.refreshNas() }
-        }
-    }
     // Po starcie bez sieci: listy i aktualizacje próbujemy pobrać znowu, gdy Dom jest na ekranie.
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            launch {
+                // Stan NAS-a tylko wtedy, gdy Dom jest na ekranie – nie podczas filmu w innej aplikacji.
+                while (true) {
+                    runCatching { app.media.refreshNasIfDue() }
+                    delay(30_000)
+                }
+            }
             while (true) {
                 delay(60_000)
                 runCatching { app.media.retryIfFailed() }
@@ -620,13 +612,6 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>) {
         if (idle && !blank) IdleScreen(haSummary, deepIdle, guest)
     }
 
-}
-
-@Composable
-fun ComingSoon(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text, fontSize = 14.sp, color = Palette.Muted)
-    }
 }
 
 /**

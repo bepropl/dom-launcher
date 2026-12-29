@@ -87,7 +87,7 @@ fun DetailScreen(
 ) {
     var reload by remember { mutableIntStateOf(0) }
     val details by produceState<Result<MediaDetails>?>(null, request, reload) {
-        value = runCatching { app.media.details(request.type, request.tmdbId) }
+        value = pl.dom.launcher.util.catching { app.media.details(request.type, request.tmdbId) }
     }
     val mainButton = remember(request) { FocusRequester() }
 
@@ -119,7 +119,7 @@ fun DetailScreen(
                 Button(onClick = { reload++ }, modifier = Modifier.focusRequester(mainButton)) { Text("Spróbuj ponownie", fontSize = 11.sp) }
                 LaunchedEffect(Unit) { delay(50); runCatching { mainButton.requestFocus() } }
             }
-            else -> DetailContent(d, library, actions, mainButton, onTrailer = { d.trailerKey?.let { onTrailer(it, d.item.title) } }, onOpen = onOpen)
+            else -> DetailContent(d, library, actions, mainButton, onTrailer = { d.trailerKey?.let { onTrailer(it, d.item.title) } }, onOpen = onOpen, onClose = onClose)
         }
     }
 
@@ -146,6 +146,7 @@ private fun DetailContent(
     mainButton: FocusRequester,
     onTrailer: () -> Unit,
     onOpen: (DetailRequest) -> Unit,
+    onClose: () -> Unit,
 ) {
     val item = d.item
     // Film i serial mogą mieć w TMDB ten sam numer, więc obserwowanego szukamy tylko dla seriali.
@@ -158,6 +159,9 @@ private fun DetailContent(
         value = app.media.nasDetails(item.type, item.tmdbId)
     }
     val nas = nasLive ?: nasInfo?.first
+    val guest by GuestMode.on.collectAsState()
+    // Tryb gościa: bez „Oglądaj”, gdy tytułu nie da się tu włączyć – wtedy pierwszy jest zwiastun albo „Wróć”.
+    val nowhere = guest && nas?.available != true && item.provider == null
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 48.dp, bottom = 24.dp),
@@ -169,6 +173,7 @@ private fun DetailContent(
             val where = listOfNotNull(
                 if (nas?.available == true) (if (nas.status == 4) "Częściowo na NAS-ie" else "Na NAS-ie") else null,
                 item.provider?.let { "W serwisie $it" },
+                if (nowhere) "Nie do obejrzenia na tym telewizorze" else null,
             )
             if (where.isNotEmpty()) Text(where.joinToString("  ·  "), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Palette.Amber)
             Text(item.title, fontSize = 30.sp, fontWeight = FontWeight.Medium, color = Palette.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -211,12 +216,15 @@ private fun DetailContent(
                     Text("▶  Oglądaj w Emby", fontSize = 11.sp)
                 }
                 item.provider?.let { p -> OutlinedButton(onClick = { actions.watch(p, item.title, followed, item.type, item.tmdbId) }) { Text("W $p", fontSize = 11.sp) } }
+            } else if (nowhere) {
+                Button(onClick = { if (d.trailerKey != null) onTrailer() else onClose() }, modifier = Modifier.focusRequester(mainButton)) {
+                    Text(if (d.trailerKey != null) "Zwiastun" else "Wróć", fontSize = 11.sp)
+                }
             } else {
                 Button(onClick = { actions.watch(item.provider, item.title, followed, item.type, item.tmdbId) }, modifier = Modifier.focusRequester(mainButton)) {
                     Text(item.provider?.let { "▶  Oglądaj w $it" } ?: "▶  Oglądaj", fontSize = 11.sp)
                 }
             }
-            val guest by GuestMode.on.collectAsState()
             if (!guest && app.media.hasSeerr && nas?.status != 5) {
                 OutlinedButton(onClick = {
                     when {
@@ -237,7 +245,7 @@ private fun DetailContent(
                     )
                 }
             }
-            if (d.trailerKey != null) OutlinedButton(onClick = onTrailer) { Text("Zwiastun", fontSize = 11.sp) }
+            if (d.trailerKey != null && !nowhere) OutlinedButton(onClick = onTrailer) { Text("Zwiastun", fontSize = 11.sp) }
             // Przyciski zawsze w tym samym miejscu – zmienia się tylko napis, więc kursor nie ginie.
             // Tryb gościa: tylko oglądanie i zwiastun.
             if (!guest && item.type == MediaType.TV) {
@@ -321,7 +329,7 @@ private fun Seasons(d: MediaDetails, followed: FollowedShow?, actions: MediaActi
     val episodesState = rememberLazyListState()
     // Poprzednia lista zostaje widoczna, dopóki nie wczyta się nowy sezon.
     val episodes by produceState<List<SeasonEpisode>?>(null, d.item.tmdbId, season) {
-        value = runCatching { app.media.season(d.item.tmdbId, season) }.getOrDefault(emptyList())
+        value = pl.dom.launcher.util.catching { app.media.season(d.item.tmdbId, season) }.getOrDefault(emptyList())
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
@@ -396,7 +404,7 @@ private fun Seasons(d: MediaDetails, followed: FollowedShow?, actions: MediaActi
 private fun Collection(id: Int, name: String?, currentId: Int, library: Library, onOpen: (DetailRequest) -> Unit) {
     val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
     val parts by produceState<List<MediaItem>?>(null, id) {
-        value = runCatching { app.media.collection(id).second }.getOrNull()
+        value = pl.dom.launcher.util.catching { app.media.collection(id).second }.getOrNull()
     }
     val list = parts?.takeIf { it.size > 1 } ?: return
     MediaRow("Seria: ${name ?: "filmy"}", "${list.size} części, po kolei") {

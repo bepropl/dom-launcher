@@ -8,6 +8,7 @@ MOCK=$!
 trap 'kill $MOCK' EXIT
 sleep 2
 adb install -r -g app/build/outputs/apk/release/app-release.apk
+bash tools/e2e/fake_apps.sh
 adb logcat -c
 set +e
 python3 -u tools/e2e/$1.py 2>&1 | tee "$OUT/wynik.txt"

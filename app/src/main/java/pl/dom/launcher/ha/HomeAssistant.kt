@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -358,7 +359,8 @@ class HomeAssistant(
             val client = http ?: return@runCatching null
             val token = secrets.get(SecretStore.HA_TOKEN) ?: return@runCatching null
             val url = if (pathOrUrl.startsWith("http")) pathOrUrl else baseUrl + "/" + pathOrUrl.trimStart('/')
-            val request = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
+            // Token tylko do Waszego HA – nie do obrazka z obcego adresu.
+            val request = Request.Builder().url(url).apply { if (sameServer(url, baseUrl)) header("Authorization", "Bearer $token") }.build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@runCatching null
                 val bytes = response.body?.bytes() ?: return@runCatching null
@@ -373,6 +375,13 @@ class HomeAssistant(
 
     companion object {
         const val NOTIFY_EVENT = "dom_launcher_notify"
+
+        /** Ten sam protokół, host i port. */
+        fun sameServer(url: String, base: String): Boolean {
+            val a = url.toHttpUrlOrNull() ?: return false
+            val b = base.toHttpUrlOrNull() ?: return false
+            return a.scheme == b.scheme && a.host == b.host && a.port == b.port
+        }
     }
 }
 

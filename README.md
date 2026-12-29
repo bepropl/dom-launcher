@@ -4,11 +4,11 @@ Własny ekran główny dla telewizora Sony Bravia z Google TV.
 
 ## Co działa
 
-- Ekran **Start**: zegar i data, menu (Start / Do obejrzenia / Filmy / Seriale / Aplikacje), dolny rząd ulubionych aplikacji z **oficjalnymi banerami** pobranymi z telewizora.
-- Zakładka **Aplikacje**: wszystkie aplikacje. OK uruchamia aplikację, a **przytrzymanie OK** dodaje ją do ekranu Start albo z niego usuwa.
+- Ekran **Start**: zegar i data, menu (Start / Do obejrzenia / Filmy / Seriale), dolny rząd ulubionych aplikacji z **oficjalnymi banerami** pobranymi z telewizora.
+- Kafelek **Wszystkie** na Starcie: wszystkie aplikacje. OK uruchamia aplikację, a **przytrzymanie OK** dodaje ją do ekranu Start albo z niego usuwa.
 - Ekran **Start**: **przytrzymanie OK** na aplikacji włącza przesuwanie – ◀ ▶ zmienia jej miejsce, OK albo Wstecz zapisuje kolejność.
 - **Dom jako ekran główny**: usługa ułatwień dostępu przejmuje przycisk Home i ekran po włączeniu telewizora (szczegóły w punkcie 3).
-- **Ochrona OLED**: interfejs przesuwa się co kilka minut o kilka pikseli. Po 5 minutach bez pilota (do zmiany) zostaje tylko mały zegar, który też się przesuwa.
+- **Ochrona OLED**: interfejs przesuwa się co kilka minut o kilka pikseli. Po 5 minutach bez pilota (do zmiany) zostaje przygaszony domek z zegarem, który też się przesuwa, a po kilku godzinach (do wyboru) albo gdy nikogo nie ma w domu – czarny ekran.
 - **Konfiguracja z telefonu**: Ustawienia (zębatka w prawym górnym rogu) pokazują kod QR i PIN. Na telefonie ustawisz kolejność aplikacji, czas spoczynku oraz adresy i klucze Home Assistanta, Emby i TMDB, serwisy streamingowe oraz obserwowane seriale. Klucze są szyfrowane na telewizorze kluczem z Android Keystore.
 
 - **Domek w tle**: chmura punktów Waszego domu (OpenGL), powoli się obraca. W Ustawieniach: Pełna / Oszczędna / Wyłączony. Gdy launcher jest w tle, nic się nie rysuje.
@@ -17,6 +17,12 @@ Własny ekran główny dla telewizora Sony Bravia z Google TV.
   - Do obejrzenia: „Dalej”, lista do obejrzenia, seriale czekające na nowe odcinki.
   - Filmy i Seriale: polecane w Waszych serwisach (TMDB, region PL) i nowości z Emby na NAS.
   - OK otwiera aplikację serwisu, **przytrzymanie OK** pokazuje menu (oznacz odcinek jako obejrzany, obserwuj, dodaj do listy…).
+
+- **NAS** (Seerr + Emby): „Pobierz na NAS” i „Anuluj pobieranie” w podglądzie i w menu plakatu, rząd „Gotowe do oglądania”, „Oglądaj w Emby”. Anulowanie najpierw sprawdza, czy tytuł nie jest już pobrany – gotowych plików nie kasuje.
+
+- **Tryb gościa** (telewizor w pokoju gościnnym): bez domku, osób i powiadomień, zębatka za PIN-em.
+  - Start: zasłony i „Kontynuuj” z profilu Emby dla gości (wybierasz go w telefonie; bez profilu rzędu nie ma).
+  - Filmy i Seriale: ranking tylko z tytułami, które da się obejrzeć na tym telewizorze – w zainstalowanej aplikacji serwisu albo w Emby.
 
 - **Home Assistant** (stałe połączenie WebSocket):
   - pasek u góry: pogoda, temperatura na zewnątrz i w domu, kto jest w domu,
@@ -87,6 +93,9 @@ app/src/main/java/pl/dom/launcher/
   config/                    serwer strony dla telefonu, strona HTML, kod QR
   update/                    aktualizacje OTA z wydań na GitHubie
   ui/                        Compose for TV: pasek górny, menu, zakładki, karty, Ustawienia
+app/src/test/                testy kodu (uruchamiane przy każdym buildzie)
 tools/house-model.js         generator assets/house.bin (node tools/house-model.js)
+tools/e2e/                   test na emulatorze Android TV: udawane TMDB/Emby/Seerr/HA i sterowanie pilotem
+                             (GitHub Actions „Test na emulatorze”, po każdym pushu na dev)
 ```
 

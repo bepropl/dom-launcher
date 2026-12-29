@@ -8,7 +8,7 @@ from aiohttp import web, WSMsgType
 S = {
     "tmdb_down": False, "emby_down": False, "delay": 0.0,
     "seerr": {"MOVIE:1003": 3, "MOVIE:1004": 3, "TV:2005": 5}, "after_scan": {"MOVIE:1004": 5},
-    "provider_movies": {}, "users": ["Dom", "Goscie"], "emby_movies": [1006],
+    "provider_movies": {}, "users": ["Dom", "Goscie"], "emby_movies": [1006], "emby_shows": [2005],
 }
 LOG, HA_CONNECTS, HA_SOCKETS, HA_CMDS = [], [], set(), []
 ACTIVE = {"now": 0, "max": 0}
@@ -66,7 +66,8 @@ def tmdb_answer(path, q):
         return {"results": [make(base + (page - 1) * 20 + n) for n in range(20)] if page <= 5 else []}
     if p[0] == "discover":
         base, make = (1000, movie) if p[1] == "movie" else (2000, tv)
-        return {"results": [make(base + 2 * n) for n in range(10)]}
+        want = int(q.get("with_watch_providers", 0))
+        return {"results": [make(i) for i in range(base, base + 40) if any(x["provider_id"] == want for x in offers(p[1], i)["results"].get("PL", {}).get("flatrate", []))][:10]}
     if p[0] == "search":
         return {"results": [movie(1006), movie(1007), tv(2005)]}
     if p[0] == "watch":
@@ -110,6 +111,9 @@ async def emby(req):
         return web.json_response([{"Id": f"id-{u}", "Name": u, "Policy": {}} for u in S["users"]])
     if path == "/System/Info/Public":
         return web.json_response({"Id": "serwer"})
+    if p[0] == "Shows" and p[-1] == "Episodes":
+        n = int(req.query["Season"])
+        return web.json_response({"Items": [{"Id": f"{p[1]}-{n}-{e}", "Type": "Episode", "ParentIndexNumber": n, "IndexNumber": e} for e in range(1, 9)]})
     if p[0] == "Shows":
         return web.json_response({"Items": []})
     if p[0] == "Users" and p[-1] == "Resume":
@@ -120,6 +124,7 @@ async def emby(req):
         want = req.query.get("AnyProviderIdEquals")
         kinds = req.query.get("IncludeItemTypes", "")
         items = [emby_movie(i) for i in S["emby_movies"] if "Movie" in kinds and (not want or want == f"tmdb.{i}")]
+        items += [{"Id": f"s{i}", "Type": "Series", "Name": f"Serial {i}", "ProviderIds": {"Tmdb": str(i)}} for i in S["emby_shows"] if "Series" in kinds and (not want or want == f"tmdb.{i}")]
         return web.json_response({"Items": items, "TotalRecordCount": len(items)})
     return web.json_response({"Items": []})
 

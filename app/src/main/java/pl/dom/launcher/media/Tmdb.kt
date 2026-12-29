@@ -229,8 +229,6 @@ class Tmdb(private val key: () -> String?) {
             ),
         ).optJSONArray("results").mapObjects { parseItem(it, type).copy(provider = provider.name) }
 
-    /** W którym z Waszych serwisów jest dany tytuł (abonament, Polska). */
-    fun providerFor(type: MediaType, id: Int, mine: List<StreamingProvider>): String? = availability(type, id, mine).provider
 
     fun availability(type: MediaType, id: Int, mine: List<StreamingProvider>): Availability {
         val path = if (type == MediaType.MOVIE) "/movie/$id/watch/providers" else "/tv/$id/watch/providers"

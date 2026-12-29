@@ -10,6 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import pl.dom.launcher.service.Interaction
 import pl.dom.launcher.service.AppVisibility
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import pl.dom.launcher.data.LauncherSettings
+import pl.dom.launcher.ui.GuestMode
 import pl.dom.launcher.ui.LauncherScreen
 import pl.dom.launcher.ui.LauncherTheme
 
@@ -22,7 +26,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             LauncherTheme {
-                LauncherScreen(goHomeSignal = goHome)
+                // Najpierw ustawienia i zapisane listy: inaczej na telewizorze gościa mignąłby zwykły ekran główny.
+                val app = LauncherApp.from(this)
+                val first by produceState<LauncherSettings?>(null) {
+                    val s = app.settings.current()
+                    GuestMode.on.value = s.guestMode
+                    runCatching { app.media.restore() }
+                    value = s
+                }
+                first?.let { LauncherScreen(goHomeSignal = goHome, initial = it) }
             }
         }
     }

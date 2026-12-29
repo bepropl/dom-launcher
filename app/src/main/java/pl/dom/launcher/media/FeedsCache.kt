@@ -23,7 +23,7 @@ class FeedsCache(dir: File) {
             .put("movies", items(feeds.movies)).put("shows", items(feeds.shows))
             .put("embyResume", emby(feeds.embyResume)).put("embyMovies", emby(feeds.embyMovies)).put("embyShows", emby(feeds.embyShows))
             .put("becauseMovies", because(feeds.becauseMovies)).put("becauseShows", because(feeds.becauseShows))
-            .put("recentNas", items(recentNas))
+            .put("recentNas", items(recentNas)).put("inEmby", JSONArray(feeds.inEmby.toList()))
         SafeFile.write(file, o.toString())
     }
 
@@ -38,6 +38,7 @@ class FeedsCache(dir: File) {
                 movies = items("movies"), shows = items("shows"),
                 embyResume = emby("embyResume"), embyMovies = emby("embyMovies"), embyShows = emby("embyShows"),
                 becauseMovies = because("becauseMovies"), becauseShows = because("becauseShows"),
+                inEmby = o.optJSONArray("inEmby")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty(),
             ),
             recentNas = items("recentNas"),
             savedAt = o.optLong("at"),

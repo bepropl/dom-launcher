@@ -69,6 +69,8 @@ import pl.dom.launcher.media.TmdbImages
 import pl.dom.launcher.media.episodesLabel
 import pl.dom.launcher.media.durationLabel
 import pl.dom.launcher.media.ToWatch
+import pl.dom.launcher.media.watchable
+import pl.dom.launcher.util.catching
 
 /** Seriale z nowymi odcinkami – najświeższe na początku. */
 fun Library.showsWithNewEpisodes(): List<FollowedShow> =
@@ -251,7 +253,7 @@ private fun SearchSection(type: MediaType, actions: MediaActions, reset: Int) {
     }
     val results by produceState<Result<List<MediaItem>>?>(null, searched) {
         value = null
-        value = if (searched.isBlank()) null else runCatching { actions.search(searched, type) }
+        value = if (searched.isBlank()) null else catching { actions.search(searched, type) }
     }
     var editing by remember { mutableStateOf(false) }
     val field = remember { FocusRequester() }
@@ -331,6 +333,21 @@ private fun SearchSection(type: MediaType, actions: MediaActions, reset: Int) {
     }
 }
 
+private const val GUEST_HINT = "Tylko to, co obejrzycie na tym telewizorze · OK – szczegóły"
+
+/** Ranking do pokazania. Tryb gościa: tylko tytuły z zainstalowanych aplikacji i z NAS-a, numerowane od nowa. */
+@Composable
+private fun rememberTop(list: List<MediaItem>, feeds: Feeds): List<MediaItem> {
+    val guest by GuestMode.on.collectAsState()
+    if (!guest) return list
+    val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
+    val apps by app.apps.apps.collectAsState()
+    val nas by app.media.nas.collectAsState()
+    return remember(list, feeds.inEmby, apps, nas) {
+        list.watchable({ app.apps.findByName(it) != null }, { app.media.nasStateFrom(nas, feeds, it.type, it.tmdbId)?.available == true })
+    }
+}
+
 /** Zakładka Filmy: wyszukiwarka, wyróżniony film, polecane w Waszych serwisach i biblioteka z Emby. */
 @Composable
 fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, library: Library = Library()) {
@@ -340,14 +357,17 @@ fun MoviesScreen(feeds: Feeds, actions: MediaActions, searchReset: Int = 0, libr
     ) {
         SearchSection(MediaType.MOVIE, actions, searchReset)
         Problems(feeds)
-        val movies = feeds.movies.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
+        val top = rememberTop(feeds.movies, feeds)
+        val movies = top.filterNot { library.isHidden(MediaType.MOVIE, it.tmdbId) || library.isWatched(MediaType.MOVIE, it.tmdbId) }
         if (movies.isNotEmpty()) {
-            val rank = feeds.movies.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
-            RankedRows("Na topie w tym tygodniu", if (GuestMode.active) "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły" else "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", movies, rows = 2, key = { "m-${it.tmdbId}" }) { item ->
+            val rank = top.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
+            RankedRows("Na topie w tym tygodniu", if (GuestMode.active) GUEST_HINT else "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", movies, rows = 2, key = { "m-${it.tmdbId}" }) { item ->
                 TmdbPoster(item, actions, BigPosterWidth, BigPosterHeight, rank = rank[item.tmdbId])
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
+        } else if (GuestMode.active && feeds.problems.isEmpty()) {
+            EmptyNote("Z rankingu tygodnia nic nie jest teraz dostępne w aplikacjach na tym telewizorze.")
         }
         val guest by GuestMode.on.collectAsState()
         // Tryb gościa: bez „Bo oglądaliście…” – zdradza, co oglądacie.
@@ -377,13 +397,16 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
     ) {
         SearchSection(MediaType.TV, actions, searchReset)
         Problems(feeds)
-        if (feeds.shows.isNotEmpty()) {
-            val rank = feeds.shows.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
-            RankedRows("Na topie w tym tygodniu", if (GuestMode.active) "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły" else "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", feeds.shows.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, rows = 2, key = { "s-${it.tmdbId}" }) { item ->
+        val top = rememberTop(feeds.shows, feeds)
+        if (top.isNotEmpty()) {
+            val rank = top.mapIndexed { i, m -> m.tmdbId to i + 1 }.toMap()
+            RankedRows("Na topie w tym tygodniu", if (GuestMode.active) GUEST_HINT else "Ranking tygodnia ze wszystkich serwisów · OK – szczegóły, przytrzymaj OK – „Nie interesuje mnie”", top.filterNot { library.isHidden(MediaType.TV, it.tmdbId) }, rows = 2, key = { "s-${it.tmdbId}" }) { item ->
                 TmdbPoster(item, actions, rank = rank[item.tmdbId])
             }
         } else if (feeds.loading) {
             EmptyNote("Wczytuję…")
+        } else if (GuestMode.active && feeds.problems.isEmpty()) {
+            EmptyNote("Z rankingu tygodnia nic nie jest teraz dostępne w aplikacjach na tym telewizorze.")
         }
         val guest by GuestMode.on.collectAsState()
         if (!guest) feeds.becauseShows?.let { b ->
@@ -465,46 +488,4 @@ private fun TmdbPoster(item: MediaItem, actions: MediaActions, width: Dp = Poste
         onClick = { actions.detail(item.type, item.tmdbId) },
         onLongClick = { actions.menuForItem(item) },
     )
-}
-
-@Composable
-private fun Hero(item: MediaItem, actions: MediaActions) {
-    Box(
-        Modifier
-            .padding(horizontal = EdgePadding)
-            .fillMaxWidth()
-            .height(150.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Palette.Card),
-    ) {
-        AsyncImage(
-            model = TmdbImages.backdrop(item.backdropPath),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(0.25f to Palette.Bg.copy(alpha = 0.96f), 0.7f to Color.Transparent),
-            ),
-        )
-        Column(
-            Modifier.align(Alignment.CenterStart).width(360.dp).padding(start = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            item.provider?.let { Text("W serwisie $it", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = Palette.Amber) }
-            Text(item.title, fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Palette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOfNotNull(item.year, item.rating?.let { "TMDB %.1f".format(it) }).joinToString(" · "),
-                fontSize = 9.sp, color = Palette.Muted,
-            )
-            Text(item.overview, fontSize = 9.sp, color = Palette.Soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { actions.openProvider(item.provider, item.title) }) {
-                    Text(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj", fontSize = 10.sp)
-                }
-                OutlinedButton(onClick = { actions.detail(item.type, item.tmdbId) }) { Text("Więcej", fontSize = 10.sp) }
-            }
-        }
-    }
 }

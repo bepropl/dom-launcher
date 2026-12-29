@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [test_1_bledy, test_2_szybkosc]
+        test: [test_1_bledy, test_2_szybkosc, test_3_gosc]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

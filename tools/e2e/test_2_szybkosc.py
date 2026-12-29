@@ -74,7 +74,7 @@ check("szybki powrót nie pobiera wszystkiego od nowa", count("tmdb", "/trending
 ctl(tmdb_down=False, delay=0)
 
 # Podgląd tytułu i powrót: domek żyje dalej.
-go("Film 1000", ["DPAD_DOWN", "DPAD_DOWN", "DPAD_LEFT"], 6)
+go("Film 1000")
 key("DPAD_CENTER", pause=3)
 check("podgląd się otwiera", "Oglądaj" in screen())
 key("BACK", pause=1)

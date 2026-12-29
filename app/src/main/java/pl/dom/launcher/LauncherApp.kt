@@ -11,6 +11,7 @@ import pl.dom.launcher.ha.HomeAssistant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Wspólne obiekty dla całej aplikacji: ustawienia, zaszyfrowane klucze i lista aplikacji. */
 class LauncherApp : Application() {
@@ -43,8 +44,11 @@ class LauncherApp : Application() {
         secrets = SecretStore(this)
         apps = AppsRepository(this)
         updater = Updater(this)
-        media = MediaRepository(this, settings, secrets)
+        media = MediaRepository(this, settings, secrets, apps)
         ha = HomeAssistant(settings, secrets, scope).also { it.start() }
+        // Tryb gościa musi być znany także wtedy, gdy ekran Doma nie jest otwarty (dymki z powiadomieniami).
+        scope.launch { settings.flow.collect { pl.dom.launcher.ui.GuestMode.on.value = it.guestMode } }
+        scope.launch { media.followOwner() }
         media.onNews = { title, message ->
             ha.show(pl.dom.launcher.ha.HaNotification(title = title, message = message, seconds = 12))
         }

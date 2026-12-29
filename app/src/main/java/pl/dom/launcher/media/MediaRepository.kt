@@ -13,9 +13,14 @@ import pl.dom.launcher.util.parallel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import pl.dom.launcher.data.AppsRepository
 import pl.dom.launcher.data.SecretStore
 import pl.dom.launcher.data.SettingsRepository
 import pl.dom.launcher.data.StreamingProvider
@@ -30,6 +35,8 @@ data class Feeds(
     /** „Bo oglądaliście…” w Filmach i Serialach. */
     val becauseMovies: Because? = null,
     val becauseShows: Because? = null,
+    /** Co jest w bibliotece Emby (klucze [nasKey]) – działa też na telewizorze bez Seerr. */
+    val inEmby: Set<String> = emptySet(),
     /** Komunikaty o brakach w konfiguracji albo błędach połączenia. */
     val problems: List<String> = emptyList(),
     val loading: Boolean = false,
@@ -43,6 +50,7 @@ class MediaRepository(
     context: Context,
     private val settings: SettingsRepository,
     private val secrets: SecretStore,
+    private val apps: AppsRepository,
 ) {
     val library = LibraryStore(context.filesDir)
     private val tmdb = Tmdb { secrets.get(SecretStore.TMDB_KEY) }
@@ -73,18 +81,48 @@ class MediaRepository(
 
     // ---------- W którym z Waszych serwisów jest tytuł (do logo na plakatach z Seerr i wyszukiwania) ----------
 
+    private var providerCacheFor = ""
     private val providerFile = java.io.File(context.filesDir, "provider_cache.json")
     /** klucz [nasKey] → (nazwa serwisu albo "" = nie u Was, kiedy sprawdzone). */
     private val providerCache: MutableMap<String, Pair<String, Long>> = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>().apply {
         runCatching {
             val o = org.json.JSONObject(providerFile.readText())
+            providerCacheFor = o.optString(FOR)
             o.keys().forEach { k -> o.optJSONArray(k)?.let { put(k, it.optString(0) to it.optLong(1)) } }
         }
     }
 
+    /** Odpowiedź „jest u Was” zależy od wybranych serwisów – po ich zmianie sprawdzamy od nowa. */
+    @Synchronized
+    private fun useProvidersOf(mine: List<StreamingProvider>) {
+        val sign = signOf(mine)
+        if (sign == providerCacheFor) return
+        providerCache.clear()
+        providerCacheFor = sign
+    }
+
+    private fun signOf(list: List<StreamingProvider>) = list.map { it.id }.sorted().joinToString(",")
+
+    @Volatile private var allProviders: List<StreamingProvider> = emptyList()
+    /** Z jakich serwisów powstał obecny ranking (tryb gościa: zmienia się po zainstalowaniu aplikacji). */
+    @Volatile private var rankedFor: String? = null
+
+    /**
+     * Serwisy do oglądania na tym telewizorze. Zwykle te zaznaczone w telefonie; w trybie gościa tylko te,
+     * których aplikacja jest tu zainstalowana (a gdy nic nie zaznaczono – wszystkie zainstalowane).
+     */
+    private suspend fun services(s: LauncherSettings): List<StreamingProvider> {
+        if (!s.guestMode) return s.providers
+        kotlinx.coroutines.withTimeoutOrNull(10_000) { apps.apps.first { it.isNotEmpty() } }
+        val list = s.providers.ifEmpty {
+            allProviders.ifEmpty { withContext(Dispatchers.IO) { tmdb.providers() }.also { allProviders = it } }
+        }
+        return list.filter { apps.findByName(it.name) != null }
+    }
+
     @Synchronized
     private fun saveProviderCache() = runCatching {
-        val o = org.json.JSONObject()
+        val o = org.json.JSONObject().put(FOR, providerCacheFor)
         providerCache.forEach { (k, v) -> o.put(k, org.json.JSONArray().put(v.first).put(v.second)) }
         providerFile.writeText(o.toString())
     }
@@ -92,6 +130,7 @@ class MediaRepository(
     /** Dopisuje serwis (jeśli to któryś z Waszych) do tytułów, które go nie mają; wynik pamięta 3 dni. */
     private suspend fun withProviders(items: List<MediaItem>, mine: List<StreamingProvider>, limit: Int = 80): List<MediaItem> {
         if (mine.isEmpty()) return items
+        useProvidersOf(mine)
         val now = System.currentTimeMillis()
         val ttl = 3 * 24 * 3600_000L
         val todo = items.filter { it.provider == null }.take(limit)
@@ -147,6 +186,12 @@ class MediaRepository(
     suspend fun refreshIfDue() {
         restore()
         val now = System.currentTimeMillis()
+        val s = settings.current()
+        // Tryb gościa: doszła albo zniknęła aplikacja serwisu – ranking trzeba ułożyć od nowa.
+        if (s.guestMode && hasTmdbKey && rankedFor != null && attempt { signOf(services(s)) }?.let { it != rankedFor } == true) {
+            refresh()
+            return
+        }
         when {
             // Odświeżenie już trwa – powrót do Doma w tym czasie nie dokłada drugiego.
             now - lastRefreshAt > FULL_REFRESH_MS && refreshLock.isLocked -> return
@@ -167,23 +212,16 @@ class MediaRepository(
         if (System.currentTimeMillis() - lastTryAt < retryWait) return
         when {
             tmdbFailed -> refresh()
-            embyFailed -> refreshEmby()
+            // Gość: od Emby zależy też ranking.
+            embyFailed -> if (settings.current().guestMode) refresh() else refreshEmby()
         }
     }
 
     /** Same listy z Emby (NAS mógł być wyłączony przy pełnym odświeżeniu) – bez pytania TMDB. */
     private suspend fun refreshEmby() = refreshLock.withLock {
-        val lists = withContext(Dispatchers.IO) {
-            val client = emby(settings.current().embyUrl) ?: return@withContext null
-            runCatching { Triple(client.resume(), client.latest(movies = true), client.latest(movies = false)) }.getOrNull()
-        }
-        noteResult(tmdb = tmdbFailed, emby = lists == null)
-        if (lists != null) {
-            _feeds.value = _feeds.value.copy(
-                embyResume = lists.first, embyMovies = lists.second, embyShows = lists.third,
-                problems = _feeds.value.problems.filterNot { it.startsWith(EMBY_PROBLEM) },
-            )
-        }
+        val problem = refreshEmbyLists(settings.current())
+        noteResult(tmdb = tmdbFailed, emby = problem != null)
+        if (problem == null) _feeds.update { f -> f.copy(problems = f.problems.filterNot { it.startsWith(EMBY_PROBLEM) }) }
     }
 
     /** Zapamiętuje, co się nie udało; przerwy między próbami rosną od minuty do pół godziny. */
@@ -216,10 +254,9 @@ class MediaRepository(
     /** Tylko „Kontynuuj” z Emby – jedno szybkie zapytanie w sieci domowej. */
     private suspend fun refreshEmbyResume() {
         if (refreshLock.isLocked) return
-        val resume = withContext(Dispatchers.IO) {
-            emby(settings.current().embyUrl)?.let { runCatching { it.resume() }.getOrNull() }
-        } ?: return
-        _feeds.update { it.copy(embyResume = resume) }
+        val s = settings.current()
+        val resume = withContext(Dispatchers.IO) { emby(s)?.let { runCatching { it.resumeFor(s) }.getOrNull() } } ?: return
+        if (stillFor(s)) _feeds.update { it.copy(embyResume = resume) }
     }
 
     /** Pełne odświeżenie. Prośby, które przyjdą, zanim się zacznie, załatwia jedno wykonanie. */
@@ -229,13 +266,28 @@ class MediaRepository(
     }
 
     /** Czyje są listy: inny profil Emby = inne dane (nie mieszamy ich nawet w pamięci podręcznej). */
-    private fun owner() = embyProfile.orEmpty()
+    private fun owner(s: LauncherSettings) = if (s.guestMode) "gość|${s.guestEmbyProfile}" else ""
+
+    /** Czy przez czas pytania serwera nie zmienił się profil (wtedy wyniku nie pokazujemy). */
+    private suspend fun stillFor(s: LauncherSettings) = owner(settings.current()) == owner(s)
+
+    /** „Kontynuuj”: gość widzi tylko to, co zaczął na profilu gości; bez wybranego profilu – nic. */
+    private fun Emby.resumeFor(s: LauncherSettings): List<EmbyItem> = if (s.guestMode && s.guestEmbyProfile.isBlank()) emptyList() else resume()
+
+    /** Pilnuje zmiany trybu gościa i jego profilu: inny profil = inne dane, starych nie pokazujemy nawet na chwilę. */
+    suspend fun followOwner() {
+        settings.flow.map(::owner).distinctUntilChanged().drop(1).collect {
+            _feeds.value = Feeds(loading = true)
+            _recentNas.value = emptyList()
+            attempt { refresh() }
+        }
+    }
 
     /** Raz po starcie: ostatnio zapisane listy od razu na ekran. */
-    private suspend fun restore() = restoreLock.withLock {
+    suspend fun restore() = restoreLock.withLock {
         if (restored) return@withLock
         restored = true
-        val saved = withContext(Dispatchers.IO) { cache.load(owner(), secrets.get(SecretStore.EMBY_KEY)) } ?: return@withLock
+        val saved = withContext(Dispatchers.IO) { cache.load(owner(settings.current()), secrets.get(SecretStore.EMBY_KEY)) } ?: return@withLock
         _feeds.value = saved.feeds
         _recentNas.value = saved.recentNas
         // Android potrafi zamknąć Doma podczas filmu – po powrocie w ciągu godziny nie pobieramy wszystkiego od nowa.
@@ -252,7 +304,11 @@ class MediaRepository(
         val emby = async { refreshEmbyLists(s) }
         val nasJob = launch { attempt { refreshNas() } }
         val own = launch { if (hasTmdbKey) attempt { refreshLibrary(s) } }
-        val lists = async { refreshLists(s) }
+        val lists = async {
+            // Ranking gościa pokazuje też to, co jest w Emby, więc najpierw trzeba to wiedzieć.
+            if (s.guestMode) { emby.await(); nasJob.join() }
+            refreshLists(s)
+        }
         val (tmdbDown, listProblems) = lists.await()
         val embyProblem = emby.await()
         own.join()
@@ -267,26 +323,27 @@ class MediaRepository(
         _feeds.update { it.copy(problems = problems, loading = false) }
         // Obejrzane i ukryte mogły się w międzyczasie zmienić.
         attempt { refreshNas() }
-        if (!tmdbDown) saveCache()
+        if (!tmdbDown && stillFor(s)) saveCache(owner(s))
     }
 
-    private suspend fun saveCache() = withContext(Dispatchers.IO) {
-        attempt { cache.save(owner(), _feeds.value, _recentNas.value, secrets.get(SecretStore.EMBY_KEY)) }
+    private suspend fun saveCache(owner: String) = withContext(Dispatchers.IO) {
+        attempt { cache.save(owner, _feeds.value, _recentNas.value, secrets.get(SecretStore.EMBY_KEY)) }
     }
 
     /** Listy z Emby; zwraca opis problemu albo null. */
     private suspend fun refreshEmbyLists(s: LauncherSettings): String? = withContext(Dispatchers.IO) {
-        val client = emby(s.embyUrl)
+        val client = emby(s)
         if (client == null) {
-            _feeds.update { it.copy(embyResume = emptyList(), embyMovies = emptyList(), embyShows = emptyList()) }
+            _feeds.update { it.copy(embyResume = emptyList(), embyMovies = emptyList(), embyShows = emptyList(), inEmby = emptySet()) }
             return@withContext null
         }
         runCatching {
-            val resume = client.resume()
-            _feeds.update { it.copy(embyResume = resume) }
+            val resume = client.resumeFor(s)
+            if (stillFor(s)) _feeds.update { it.copy(embyResume = resume) }
             val movies = client.latest(movies = true)
             val shows = client.latest(movies = false)
-            _feeds.update { it.copy(embyMovies = movies, embyShows = shows) }
+            val all = client.library()
+            if (stillFor(s)) _feeds.update { it.copy(embyMovies = movies, embyShows = shows, inEmby = all) }
         }.exceptionOrNull()?.let { "$EMBY_PROBLEM: ${it.message}" }
     }
 
@@ -310,13 +367,15 @@ class MediaRepository(
             return false to listOf("Wpisz klucz TMDB na stronie konfiguracji w telefonie (zębatka → kod QR).")
         }
         val seerrClient = seerr(s.seerrUrl)
-        if (s.providers.isEmpty() && seerrClient == null) {
+        val mine = attempt { services(s) } ?: return true to emptyList()
+        rankedFor = signOf(mine)
+        if (mine.isEmpty() && seerrClient == null && !(s.guestMode && emby(s) != null)) {
             return false to listOf("Zaznacz swoje serwisy streamingowe na stronie konfiguracji w telefonie.")
         }
         return coroutineScope {
             launch { withContext(Dispatchers.IO) { refreshLogos() } }
-            val movies = async { refreshRanking(MediaType.MOVIE, s, seerrClient) }
-            val shows = async { refreshRanking(MediaType.TV, s, seerrClient) }
+            val movies = async { refreshRanking(MediaType.MOVIE, s, mine, seerrClient) }
+            val shows = async { refreshRanking(MediaType.TV, s, mine, seerrClient) }
             val down = !movies.await() or !shows.await()
             val empty = _feeds.value.let { it.movies.isEmpty() && it.shows.isEmpty() }
             down to (if (down && empty) listOf("TMDB nie odpowiada – sprawdź klucz i połączenie.") else emptyList())
@@ -326,25 +385,31 @@ class MediaRepository(
     /**
      * „Na topie w tym tygodniu”: trendy tygodnia z TMDB (ze wszystkich serwisów), z logo Waszego serwisu.
      * Gdy trendy nie przyjdą, zostaje poprzednia lista, a gdy jej nie ma – popularne z Seerr albo z Waszych serwisów.
+     * Tryb gościa: dłuższy ranking, bo ekran zostawia z niego tylko to, co da się tu obejrzeć ([watchable]).
      * False = trendy się nie wczytały i trzeba spróbować znowu.
      */
-    private suspend fun refreshRanking(type: MediaType, s: LauncherSettings, seerrClient: Seerr?): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun refreshRanking(type: MediaType, s: LauncherSettings, mine: List<StreamingProvider>, seerrClient: Seerr?): Boolean = withContext(Dispatchers.IO) {
         fun show(list: List<MediaItem>) = _feeds.update { if (type == MediaType.MOVIE) it.copy(movies = list) else it.copy(shows = list) }
         // Z TMDB: popularne w Waszych serwisach (z nazwą serwisu do logo na karcie).
-        val known = async { roundRobin(s.providers.parallel { p -> tmdb.discover(type, p) }.map { it.orEmpty() }) }
+        val known = async { roundRobin(mine.parallel { p -> tmdb.discover(type, p) }.map { it.orEmpty() }) }
         // Bez tytułów przed premierą (np. zapowiadane hity, których jeszcze nie da się obejrzeć).
         val today = java.time.LocalDate.now().toString()
-        val trending = attempt { tmdb.trending(type) }?.filter { it.releaseDate != null && it.releaseDate <= today }?.takeIf { it.isNotEmpty() }
+        val trending = attempt { tmdb.trending(type, pages = if (s.guestMode) 5 else 2) }?.filter { it.releaseDate != null && it.releaseDate <= today }?.takeIf { it.isNotEmpty() }
         val current = _feeds.value.let { if (type == MediaType.MOVIE) it.movies else it.shows }
         if (trending != null || current.isEmpty()) {
             val providerOf = known.await().associate { it.tmdbId to it.provider }
             val base = trending ?: seerrClient?.let { popularInSeerr(type, it) } ?: known.await()
-            val named = withProviders(base.map { it.copy(provider = it.provider ?: providerOf[it.tmdbId]) }, s.providers)
+            val all = withProviders(base.map { it.copy(provider = it.provider ?: providerOf[it.tmdbId]) }, mine, limit = 100)
+            // Dla wielu tytułów nie wiadomo, gdzie są (TMDB przerywa) – zostaje poprzednia lista i próbujemy znowu.
+            val unknown = all.count { it.provider == null && nasKey(it.type, it.tmdbId) !in providerCache }
+            if (s.guestMode && mine.isNotEmpty() && unknown > all.size / 4) return@withContext false
+            // Gość widzi tylko to, co obejrzy na tym telewizorze – dla reszty nie szukamy okładek.
+            val named = if (s.guestMode) all.watchable({ true }, ::onNas) else all
             // Polskie okładki tam, gdzie TMDB je ma.
-            if (named.isNotEmpty()) show(attempt { polish.apply(named) } ?: named)
+            if (stillFor(s) && (named.isNotEmpty() || s.guestMode)) show(attempt { polish.apply(named) } ?: named)
         }
-        if (s.providers.isNotEmpty() && trending != null) {
-            val b = attempt { because(type, s.providers) }?.let { b -> b.copy(items = attempt { polish.apply(b.items) } ?: b.items) }
+        if (mine.isNotEmpty() && trending != null && !s.guestMode) {
+            val b = attempt { because(type, mine) }?.let { b -> b.copy(items = attempt { polish.apply(b.items) } ?: b.items) }
             _feeds.update { if (type == MediaType.MOVIE) it.copy(becauseMovies = b) else it.copy(becauseShows = b) }
         }
         trending != null
@@ -367,8 +432,8 @@ class MediaRepository(
             }?.map { it.first }
         }
         val found = (fromSeerr?.takeIf { it.isNotEmpty() } ?: tmdb.search(text))
-            .let { list -> runCatching { withProviders(list, settings.current().providers, limit = 24) }.getOrDefault(list) }
-        runCatching { polish.apply(found) }.getOrDefault(found)
+            .let { list -> attempt { withProviders(list, services(settings.current()), limit = 24) } ?: list }
+        attempt { polish.apply(found) } ?: found
     }
 
     /** Test połączenia z TMDB (null = działa, inaczej opis problemu). */
@@ -379,7 +444,7 @@ class MediaRepository(
 
     /** Test połączenia z Emby (null = działa). */
     suspend fun testEmby(): String? = withContext(Dispatchers.IO) {
-        val client = emby(settings.current().embyUrl) ?: return@withContext "Brak adresu albo klucza Emby"
+        val client = emby(settings.current()) ?: return@withContext "Brak adresu albo klucza Emby"
         runCatching { client.resume() }.exceptionOrNull()?.let { "Emby: " + (it.message ?: "brak odpowiedzi") }
     }
 
@@ -398,8 +463,11 @@ class MediaRepository(
     /** Szczegóły do ekranu podglądu, z serwisem, w którym tytuł jest dostępny. */
     suspend fun details(type: MediaType, tmdbId: Int): MediaDetails = withContext(Dispatchers.IO) {
         val details = tmdb.details(type, tmdbId)
-        val mineIds = settings.current().providers.map { it.id }.toSet()
+        val s = settings.current()
+        val mineIds = (attempt { services(s) } ?: emptyList()).map { it.id }.toSet()
         val ours = details.offersFlatrate.firstOrNull { it.first in mineIds }
+        // Tryb gościa: tylko to, co da się włączyć na tym telewizorze.
+        if (s.guestMode) return@withContext details.copy(item = details.item.copy(provider = ours?.second))
         val provider = ours?.second ?: details.offersFlatrate.firstOrNull()?.second
         // „Dostępne też: Max · wypożyczenie: Apple TV, Google Play · kupno: …”
         val otherFlat = details.offersFlatrate.filter { it.first !in mineIds && it.second != provider }.map { it.second }.distinct()
@@ -650,17 +718,20 @@ class MediaRepository(
     }
 
     /** Emby: id serwera i pozycji do otwarcia – film, a dla serialu następny odcinek (albo sam serial). */
-    suspend fun embyTarget(type: MediaType, tmdbId: Int): Pair<String?, String>? = withContext(Dispatchers.IO) {
-        val client = emby(settings.current().embyUrl) ?: return@withContext null
+    suspend fun embyTarget(type: MediaType, tmdbId: Int, episode: Episode? = null): Pair<String?, String>? = withContext(Dispatchers.IO) {
+        val client = emby(settings.current()) ?: return@withContext null
         runCatching {
             val found = client.findByTmdb(type == MediaType.MOVIE, tmdbId) ?: return@runCatching null
-            val item = if (type == MediaType.TV) client.nextUp(found) ?: found else found
+            val item = when {
+                type == MediaType.MOVIE -> found
+                else -> episode?.let { client.episode(found, it.season, it.number) } ?: client.nextUp(found) ?: found
+            }
             client.serverId() to item
         }.getOrNull()
     }
 
     /** Emby: id serwera (dla pozycji z „Kontynuuj”). */
-    suspend fun embyServerId(): String? = withContext(Dispatchers.IO) { emby(settings.current().embyUrl)?.let { runCatching { it.serverId() }.getOrNull() } }
+    suspend fun embyServerId(): String? = withContext(Dispatchers.IO) { emby(settings.current())?.let { runCatching { it.serverId() }.getOrNull() } }
     @Volatile private var seerrClient: Pair<String, Seerr>? = null
 
     private fun seerr(url: String): Seerr? {
@@ -684,8 +755,33 @@ class MediaRepository(
 
     val hasSeerr: Boolean get() = secrets.has(SecretStore.SEERR_KEY)
 
-    /** Odświeża stany z Seerr (co kilka minut, częściej gdy coś się pobiera). */
+    /** Stan tytułu na NAS-ie. Bez Seerr (telewizor gościa) liczy się to, co jest w bibliotece Emby. */
+    fun nasState(type: MediaType, tmdbId: Int): NasState? = nasStateFrom(_nas.value, _feeds.value, type, tmdbId)
+
+    fun nasStateFrom(states: Map<String, NasState>, feeds: Feeds, type: MediaType, tmdbId: Int): NasState? {
+        val key = nasKey(type, tmdbId)
+        return states[key] ?: if (!hasSeerr && key in feeds.inEmby) NasState(5) else null
+    }
+
+    private fun onNas(item: MediaItem) = nasState(item.type, item.tmdbId)?.available == true
+
+    @Volatile private var lastNasAt = 0L
+    @Volatile private var lastRequestAt = 0L
+
+    /**
+     * Stan NAS-a, gdy Dom jest na ekranie: co 30 s, gdy coś się pobiera albo zostało zamówione w ostatniej
+     * pół godzinie, inaczej co 5 min (tytuł, którego nie da się znaleźć, nie może pytać bez końca).
+     */
+    suspend fun refreshNasIfDue() {
+        if (!hasSeerr) return
+        val now = System.currentTimeMillis()
+        val busy = _nas.value.values.any { it.downloading } || now - lastRequestAt < 30 * 60_000L
+        if (now - lastNasAt >= (if (busy) 30_000L else 5 * 60_000L)) refreshNas()
+    }
+
+    /** Odświeża stany z Seerr. */
     suspend fun refreshNas() = withContext(Dispatchers.IO) {
+        lastNasAt = System.currentTimeMillis()
         val client = seerr(settings.current().seerrUrl) ?: run { _nas.value = emptyMap(); _recentNas.value = emptyList(); return@withContext }
         val states = runCatching { client.states() }
             .onFailure { pl.dom.launcher.util.ErrorLog.add("Seerr", "Nie mogę pobrać stanu NAS: ${it.message}") }
@@ -723,6 +819,7 @@ class MediaRepository(
             pl.dom.launcher.util.ErrorLog.add("Seerr", "Zamówienie nie przeszło: ${error.message}")
             return "Nie udało się zamówić: ${error.message}"
         }
+        lastRequestAt = System.currentTimeMillis()
         val lib = library.state.value
         if (!lib.isOnWatchlist(type, tmdbId) && !(type == MediaType.TV && lib.isFollowed(tmdbId))) {
             runCatching { addToWatchlist(type, tmdbId) }
@@ -739,7 +836,7 @@ class MediaRepository(
         val error = withContext(Dispatchers.IO) {
             runCatching {
                 // Emby widzi pliki na NAS-ie niezależnie od Seerr.
-                val onNas = emby(settings.current().embyUrl)?.findByTmdb(type == MediaType.MOVIE, tmdbId) != null
+                val onNas = emby(settings.current())?.findByTmdb(type == MediaType.MOVIE, tmdbId) != null
                 if (onNas) throw HttpException(0, "tytuł jest już w Emby – nic nie skasowałem.")
                 client.cancel(type, tmdbId, wasDownloading)
             }.exceptionOrNull()
@@ -758,28 +855,20 @@ class MediaRepository(
         runCatching { client.version() }.fold({ null }, { "Brak połączenia: ${it.message}" })
     }
 
-    /** Profil Emby, z którego Dom bierze dane (w trybie gościa – profil gościa). */
-    @Volatile var embyProfile: String? = null
-        set(value) {
-            if (field != value) {
-                field = value
-                embyClient = null
-                // Inny profil = inne dane; starych nie pokazujemy nawet na chwilę.
-                _feeds.value = _feeds.value.copy(embyResume = emptyList(), embyMovies = emptyList(), embyShows = emptyList())
-            }
-        }
-
-    private fun emby(url: String): Emby? {
+    /** Klient Emby dla tego telewizora (w trybie gościa – na profilu gościa). */
+    private fun emby(s: LauncherSettings): Emby? {
+        val url = s.embyUrl
         val key = secrets.get(SecretStore.EMBY_KEY)
         if (url.isBlank() || key.isNullOrBlank()) return null
-        val id = "$url|$key|${embyProfile.orEmpty()}"
+        val profile = s.guestEmbyProfile.takeIf { s.guestMode && it.isNotBlank() }
+        val id = "$url|$key|${profile.orEmpty()}"
         embyClient?.let { (cachedId, client) -> if (cachedId == id) return client }
-        return Emby(url, key, embyProfile).also { embyClient = id to it }
+        return Emby(url, key, profile).also { embyClient = id to it }
     }
 
     /** Profile w Emby (strona w telefonie). */
     suspend fun embyProfiles(): List<String> = withContext(Dispatchers.IO) {
-        emby(settings.current().embyUrl)?.let { runCatching { it.userNames() }.getOrNull() }.orEmpty()
+        emby(settings.current())?.let { runCatching { it.userNames() }.getOrNull() }.orEmpty()
     }
 
     /** Przeplata listy z kilku serwisów, żeby żaden nie zdominował rzędu. */
@@ -795,6 +884,11 @@ class MediaRepository(
         const val SHOWS_REFRESH_MS = 6 * 3600_000L
         const val RETRY_MS = 60_000L
         const val FRESH_MS = 3600_000L
+        private const val FOR = "_dla"
         private const val EMBY_PROBLEM = "Nie mogę połączyć się z Emby"
     }
 }
+
+/** Zostawia tylko to, co da się obejrzeć na tym telewizorze: w zainstalowanej aplikacji serwisu albo z NAS-a. */
+fun List<MediaItem>.watchable(installed: (String) -> Boolean, onNas: (MediaItem) -> Boolean): List<MediaItem> =
+    filter { it.provider?.let(installed) == true || onNas(it) }

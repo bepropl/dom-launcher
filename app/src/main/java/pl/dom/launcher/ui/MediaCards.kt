@@ -222,8 +222,9 @@ private fun NasMark(modifier: Modifier = Modifier) {
 fun rememberNas(type: MediaType, tmdbId: Int): NasState? {
     val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)
     val states = app.media.nas.collectAsState()
+    val feeds = app.media.feeds.collectAsState()
     // Karta przerysowuje się tylko, gdy zmieni się stan jej tytułu, a nie jakiegokolwiek.
-    val own by remember(type, tmdbId) { androidx.compose.runtime.derivedStateOf { states.value[nasKey(type, tmdbId)] } }
+    val own by remember(type, tmdbId) { androidx.compose.runtime.derivedStateOf { app.media.nasStateFrom(states.value, feeds.value, type, tmdbId) } }
     return own
 }
 
@@ -305,29 +306,6 @@ fun <T> RankedRows(title: String, hint: String?, items: List<T>, rows: Int, key:
                 items(line.size, key = { key(line[it]) }) { i -> cell(line[i]) }
             }
         }
-    }
-}
-
-/** Kilka rzędów plakatów przewijanych w bok (np. seriale w trzech rzędach, filmy w dwóch). */
-@Composable
-fun MediaGrid(
-    title: String,
-    hint: String? = null,
-    rows: Int,
-    cellHeight: Dp,
-    content: LazyGridScope.() -> Unit,
-) {
-    val spacing = 12.dp
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.padding(start = EdgePadding + 4.dp)) { SectionTitle(title, hint) }
-        LazyHorizontalGrid(
-            rows = GridCells.Fixed(rows),
-            modifier = Modifier.fillMaxWidth().height(cellHeight * rows + spacing * (rows - 1) + 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(spacing),
-            verticalArrangement = Arrangement.spacedBy(spacing),
-            contentPadding = PaddingValues(horizontal = EdgePadding + 4.dp, vertical = 8.dp),
-            content = content,
-        )
     }
 }
 

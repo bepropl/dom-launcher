@@ -33,7 +33,8 @@ class DeepLinks(filesDir: File, private val tmdb: () -> Tmdb?) {
         val key = nasKey(type, tmdbId)
         cache[key]?.let { if (System.currentTimeMillis() - it.checkedAt < 14 * 24 * 3600_000L) return it }
         val client = tmdb() ?: return Ids()
-        val qid = runCatching { client.wikidataId(type, tmdbId) }.getOrNull() ?: return save(key, Ids(checkedAt = System.currentTimeMillis()))
+        val qid = runCatching { client.wikidataId(type, tmdbId) }.getOrElse { return Ids() } // brak sieci to nie „brak linku”
+            ?: return save(key, Ids(checkedAt = System.currentTimeMillis()))
         val disneyLabel = if (type == MediaType.MOVIE) "Disney+ movie ID" else "Disney+ series ID"
         // Właściwości szukane po nazwie – nie trzeba znać ich numerów.
         val query = """

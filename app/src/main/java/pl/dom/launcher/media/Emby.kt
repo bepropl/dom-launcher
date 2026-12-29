@@ -24,7 +24,11 @@ class Emby(baseUrl: String, private val apiKey: String, private val profile: Str
             val disabled = u.optJSONObject("Policy")?.optBoolean("IsDisabled") == true
             if (disabled) null else u.optString("Name") to u.optString("Id")
         }
-        .let { users -> profile?.takeIf { it.isNotBlank() }?.let { p -> users.firstOrNull { it.first.equals(p, ignoreCase = true) } } ?: users.firstOrNull() }
+        .let { users ->
+            if (profile.isNullOrBlank()) users.firstOrNull()
+            // Usunięty albo przemianowany profil gościa: lepiej nie pokazać nic niż dane innej osoby.
+            else users.firstOrNull { it.first.equals(profile, ignoreCase = true) } ?: throw IllegalStateException("nie ma profilu „$profile”")
+        }
         ?.second
         ?.also { userId = it }
         ?: throw IllegalStateException("Emby: brak aktywnego użytkownika")
@@ -62,6 +66,22 @@ class Emby(baseUrl: String, private val apiKey: String, private val profile: Str
                 mapOf("Recursive" to "true", "IncludeItemTypes" to if (movie) "Movie" else "Series", "AnyProviderIdEquals" to "tmdb.$tmdbId", "Limit" to "1"),
             ),
         ).optJSONArray("Items").mapObjects { it.optString("Id").ifBlank { null } }.firstOrNull()
+
+    /** Wszystkie filmy i seriale w bibliotece, jako klucze [nasKey] (numery TMDB). */
+    fun library(): Set<String> =
+        httpGetJson(
+            url("/Users/${user()}/Items", mapOf("Recursive" to "true", "IncludeItemTypes" to "Movie,Series", "Fields" to "ProviderIds", "EnableImages" to "false", "EnableUserData" to "false")),
+        ).optJSONArray("Items").mapObjects { o ->
+            val type = if (o.optString("Type") == "Movie") MediaType.MOVIE else MediaType.TV
+            o.optJSONObject("ProviderIds")?.let { tmdbOf(it) }?.let { nasKey(type, it) }
+        }.toSet()
+
+    /** Konkretny odcinek serialu. */
+    fun episode(seriesId: String, season: Int, number: Int): String? =
+        httpGetJson(url("/Shows/$seriesId/Episodes", mapOf("UserId" to user(), "Season" to season.toString())))
+            .optJSONArray("Items").mapObjects { o ->
+                if (o.optInt("ParentIndexNumber") == season && o.optInt("IndexNumber") == number) o.optString("Id").ifBlank { null } else null
+            }.firstOrNull()
 
     /** Następny odcinek serialu do obejrzenia w Emby. */
     fun nextUp(seriesId: String): String? =

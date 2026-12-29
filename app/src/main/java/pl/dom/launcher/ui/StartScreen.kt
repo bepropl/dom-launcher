@@ -138,24 +138,7 @@ fun StartScreen(
                 shows.isNotEmpty() -> "${shows.size} do obejrzenia"
                 else -> null
             }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.padding(start = EdgePadding + 4.dp)) { SectionTitle("Nowe odcinki Waszych seriali", hint) }
-                Row(
-                    Modifier.padding(horizontal = EdgePadding + 4.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val (heroKey, hero) = cards.first()
-                    androidx.compose.runtime.key(heroKey) { hero(true, HeroCardWidth, HeroCardHeight) }
-                    val side = cards.drop(1).take(2)
-                    if (side.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            side.forEach { (key, card) ->
-                                androidx.compose.runtime.key(key) { card(false, 128.dp, (HeroCardHeight - 12.dp) / 2) }
-                            }
-                        }
-                    }
-                }
-            }
+            HeroCards("Nowe odcinki Waszych seriali", hint, cards)
         }
         if (shows.isEmpty() && feeds.embyResume.isEmpty()) {
             EmptyNote(
@@ -168,8 +151,19 @@ fun StartScreen(
         // Reszta zostaje pusta – tu widać domek.
        } else {
         // Tryb gościa: po prawej (tam, gdzie zwykle stoi domek) – zasłony w pokoju.
-        Box(Modifier.fillMaxSize().padding(end = EdgePadding + 40.dp), contentAlignment = Alignment.CenterEnd) {
-            GuestCurtains()
+        // Po lewej to, co gość zaczął w Emby (na profilu gości).
+        Box(Modifier.fillMaxSize()) {
+            if (feeds.embyResume.isNotEmpty()) {
+                Box(Modifier.align(Alignment.CenterStart)) {
+                    HeroCards(
+                        "Kontynuuj", "zaczęte w Emby",
+                        feeds.embyResume.map { item ->
+                            "emby-${item.id}" to @Composable { big: Boolean, w: Dp, h: Dp -> EmbyCard(item, actions, w, h, big) }
+                        },
+                    )
+                }
+            }
+            GuestCurtains(Modifier.align(Alignment.CenterEnd).padding(end = EdgePadding + 40.dp))
         }
        }
       }
@@ -224,6 +218,29 @@ fun StartScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Wszystkie", fontSize = 11.sp, color = Palette.Text)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Jedna duża karta i dwie mniejsze obok. */
+@Composable
+private fun HeroCards(title: String, hint: String?, cards: List<Pair<String, @Composable (big: Boolean, w: Dp, h: Dp) -> Unit>>) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.padding(start = EdgePadding + 4.dp)) { SectionTitle(title, hint) }
+        Row(
+            Modifier.padding(horizontal = EdgePadding + 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val (heroKey, hero) = cards.first()
+            androidx.compose.runtime.key(heroKey) { hero(true, HeroCardWidth, HeroCardHeight) }
+            val side = cards.drop(1).take(2)
+            if (side.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    side.forEach { (key, card) ->
+                        androidx.compose.runtime.key(key) { card(false, 128.dp, (HeroCardHeight - 12.dp) / 2) }
                     }
                 }
             }

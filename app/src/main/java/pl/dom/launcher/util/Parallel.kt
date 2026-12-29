@@ -22,6 +22,15 @@ inline fun <T> attempt(block: () -> T): T? = try {
     null
 }
 
+/** Jak runCatching, ale przerwane zadanie nie udaje błędu (inaczej na ekranie na chwilę pojawia się „nie udało się”). */
+inline fun <T> catching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
+}
+
 /**
  * Skleja prośby o tę samą pracę: kto poprosi, zanim się zaczęła, korzysta z jednego wykonania.
  * Prośba w trakcie wykonywania daje jeszcze tylko jedno następne – 10 kliknięć to nie 10 odświeżeń.

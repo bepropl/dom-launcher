@@ -31,8 +31,8 @@ import pl.dom.launcher.media.Episode
 object WatchPrompt {
     data class Pending(val tmdbId: Int, val name: String, val episode: Episode, val startedAt: Long)
 
-    private const val MIN_MS = 20 * 60_000L
-    private const val MAX_MS = 8 * 3600_000L
+    private const val MIN_MS = pl.dom.launcher.BuildConfig.HOUR_MS / 3
+    private const val MAX_MS = 8 * pl.dom.launcher.BuildConfig.HOUR_MS
 
     val pending = MutableStateFlow<Pending?>(null)
     val ask = MutableStateFlow<Pending?>(null)
