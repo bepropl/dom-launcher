@@ -90,7 +90,7 @@ class MediaActions(
      * Tylko obserwowane seriale; nie pyta o to, co już obejrzane, ani w trybie gościa.
      */
     private fun promptFor(tmdbId: Int, episode: Episode? = null) {
-        if (GuestMode.active) return
+        if (GuestMode.viewOnly.value) return
         val show = media.library.state.value.shows.firstOrNull { it.tmdbId == tmdbId } ?: return
         val ep = episode ?: show.nextToWatch?.takeIf { show.started && show.hasNewEpisode } ?: return
         if (ep > show.watched) WatchPrompt.started(tmdbId, show.name, ep)
@@ -235,7 +235,7 @@ class MediaActions(
 
     /** OK na odcinku w podglądzie serialu. */
     fun menuForEpisode(d: MediaDetails, ep: SeasonEpisode) {
-        if (GuestMode.active) {
+        if (GuestMode.viewOnly.value) {
             // Tryb gościa: bez oznaczania obejrzanych – OK po prostu włącza serial.
             if (!justOpenedMenu()) {
                 playEpisode(d, Episode(ep.season, ep.number))
@@ -413,7 +413,7 @@ class MediaActions(
 
     fun menuForItem(item: MediaItem) {
         val lib = media.library.state.value
-        if (GuestMode.active) {
+        if (GuestMode.viewOnly.value) {
             // Tryb gościa: tylko oglądanie (bez list, obserwowania i NAS-u).
             val nas = media.nasState(item.type, item.tmdbId)
             showMenu(

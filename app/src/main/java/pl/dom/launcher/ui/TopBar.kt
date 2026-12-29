@@ -60,6 +60,8 @@ fun TopBar(
     notificationsFocus: FocusRequester? = null,
     /** Tryb gościa: bez osób w domu i bez dzwonka. */
     guest: Boolean = false,
+    /** Tryb podróżny: nic z Home Assistanta. */
+    travel: Boolean = false,
 ) {
     val now by rememberNow()
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -70,35 +72,37 @@ fun TopBar(
         Spacer(Modifier.weight(1f))
 
         // Dane z Home Assistanta (encje wybierasz na stronie w telefonie).
-        if (ha?.weatherLabel != null) {
-            HaInfo(value = listOfNotNull(ha.weatherIcon, ha.outside).joinToString(" "), label = ha.weatherLabel)
+        if (!travel) {
+            if (ha?.weatherLabel != null) {
+                HaInfo(value = listOfNotNull(ha.weatherIcon, ha.outside).joinToString(" "), label = ha.weatherLabel)
+                Spacer(Modifier.width(18.dp))
+            }
+            if (ha?.weatherLabel == null || ha.outside == null) {
+                HaInfo(value = ha?.outside ?: "—°", label = "Na zewnątrz")
+                Spacer(Modifier.width(18.dp))
+            }
+            HaInfo(value = ha?.inside ?: "—°", label = "W domu")
             Spacer(Modifier.width(18.dp))
-        }
-        if (ha?.weatherLabel == null || ha.outside == null) {
-            HaInfo(value = ha?.outside ?: "—°", label = "Na zewnątrz")
-            Spacer(Modifier.width(18.dp))
-        }
-        HaInfo(value = ha?.inside ?: "—°", label = "W domu")
-        Spacer(Modifier.width(18.dp))
-        if (!guest) HaInfo(
-            value = ha?.peopleHome?.let { "$it/${ha.peopleTotal}" } ?: "—",
-            label = when {
-                ha == null || ha.peopleHome == null -> "Osoby w domu"
-                ha.namesHome.isEmpty() -> "Nikogo w domu"
-                ha.namesHome.size <= 2 -> ha.namesHome.joinToString(", ")
-                else -> "Osoby w domu"
-            },
-        )
-        Spacer(Modifier.width(18.dp))
-        if (haStatus !is HaStatus.Connected && haStatus !is HaStatus.Off) {
-            Text(
-                if (haStatus is HaStatus.Connecting) "Łączę z HA…" else "Brak połączenia z HA",
-                fontSize = 8.sp, color = Palette.Muted,
+            if (!guest) HaInfo(
+                value = ha?.peopleHome?.let { "$it/${ha.peopleTotal}" } ?: "—",
+                label = when {
+                    ha == null || ha.peopleHome == null -> "Osoby w domu"
+                    ha.namesHome.isEmpty() -> "Nikogo w domu"
+                    ha.namesHome.size <= 2 -> ha.namesHome.joinToString(", ")
+                    else -> "Osoby w domu"
+                },
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(18.dp))
+            if (haStatus !is HaStatus.Connected && haStatus !is HaStatus.Off) {
+                Text(
+                    if (haStatus is HaStatus.Connecting) "Łączę z HA…" else "Brak połączenia z HA",
+                    fontSize = 8.sp, color = Palette.Muted,
+                )
+                Spacer(Modifier.width(12.dp))
+            }
+            Box(Modifier.width(1.dp).height(24.dp).background(Palette.Amber.copy(alpha = 0.25f)))
+            Spacer(Modifier.width(14.dp))
         }
-        Box(Modifier.width(1.dp).height(24.dp).background(Palette.Amber.copy(alpha = 0.25f)))
-        Spacer(Modifier.width(14.dp))
 
         // Ikony są osiągalne tylko strzałką w górę – strzałka w bok z menu czy z rzędów się na nich zatrzymuje.
         Row(

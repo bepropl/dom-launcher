@@ -70,12 +70,15 @@ data class TvDetails(
 )
 
 object TmdbImages {
-    fun poster(path: String?) = path?.let { "https://image.tmdb.org/t/p/w342$it" }
+    /** Tryb podróżny: mniejsze obrazki, żeby oszczędzać dane. */
+    @Volatile var small = false
+
+    fun poster(path: String?) = path?.let { "https://image.tmdb.org/t/p/${if (small) "w185" else "w342"}$it" }
     fun backdrop(path: String?) = path?.let { "https://image.tmdb.org/t/p/w780$it" }
     /** Tło na cały ekran (podgląd tytułu). */
-    fun backdropLarge(path: String?) = path?.let { "https://image.tmdb.org/t/p/w1280$it" }
+    fun backdropLarge(path: String?) = path?.let { "https://image.tmdb.org/t/p/${if (small) "w780" else "w1280"}$it" }
     fun still(path: String?) = path?.let { "https://image.tmdb.org/t/p/w300$it" }
-    fun stillLarge(path: String?) = path?.let { "https://image.tmdb.org/t/p/w780$it" }
+    fun stillLarge(path: String?) = path?.let { "https://image.tmdb.org/t/p/${if (small) "w300" else "w780"}$it" }
     /** Logo serwisu streamingowego (kwadrat z zaokrąglonymi rogami). */
     fun logo(path: String?) = path?.let { "https://image.tmdb.org/t/p/w92$it" }
 }

@@ -54,6 +54,15 @@ class LibraryStoreTest {
         assertEquals(listOf(show), other.state.value.shows)
     }
 
+    @Test fun clearedListsDoNotComeBack() {
+        filled()
+        val s = store() // start robi też kopię
+        runBlocking { s.clear() }
+        assertEquals(Library(), s.state.value)
+        assertEquals(Library(), store().state.value)
+        assertTrue(dir.root.listFiles().orEmpty().none { it.name.startsWith("library") })
+    }
+
     @Test fun movieWithTheSameNumberIsNotFollowed() {
         val lib = Library(shows = listOf(show))
         assertNull(lib.followedShow(MediaType.MOVIE, 1000))

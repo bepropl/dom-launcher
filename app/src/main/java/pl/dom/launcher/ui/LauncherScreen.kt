@@ -77,7 +77,11 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
     val scope = rememberCoroutineScope()
 
     val settings by app.settings.flow.collectAsStateWithLifecycle<LauncherSettings?>(initialValue = initial)
-    val guest = settings?.guestMode == true
+    // Tryb gościa albo podróżny: zębatka za PIN-em, na Starcie same ulubione aplikacje.
+    val guest = settings?.limited == true
+    val travel = settings?.travel == true
+    // Bez Waszych list (gość; w podróży, dopóki nie włączysz „Naszego wyjazdu”).
+    val viewOnly = settings?.withoutLists == true
     val haStatus by app.ha.status.collectAsStateWithLifecycle()
     val haRecent by app.ha.recent.collectAsStateWithLifecycle()
     val haSummary by app.ha.summary.collectAsStateWithLifecycle()
@@ -89,7 +93,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
     val feeds by app.media.feeds.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(TAB_START) }
-    LaunchedEffect(guest) { if (guest && tab == TAB_WATCHLIST) tab = TAB_START }
+    LaunchedEffect(viewOnly) { if (viewOnly && tab == TAB_WATCHLIST) tab = TAB_START }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     // Wszystkie aplikacje: osobny ekran otwierany kafelkiem „Wszystkie” na Starcie.
     var showAllApps by rememberSaveable { mutableStateOf(false) }
@@ -348,7 +352,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
                 waveCount = houseWave,
                 breathing = houseBreathing && !guest,
                 breathEvery = settings?.breathEvery ?: 60,
-                mode = settings?.houseMode ?: HouseMode.FULL,
+                // W podróży domek jest całkiem wyłączony (czarne tło, zero obciążenia).
+                mode = if (travel) HouseMode.OFF else settings?.houseMode ?: HouseMode.FULL,
                 // Tryb gościa: bez domku (zostaje samo tło z drobinkami).
                 showHouse = !guest && (idle || (tab == TAB_START && !showSettings && !showAllApps)),
                 // Wielkość z ustawień; mniejszy domek idzie też trochę w górę, na środek wolnego miejsca.
@@ -378,11 +383,12 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
                     seenNotifications = System.currentTimeMillis()
                 },
                 guest = guest,
+                travel = travel,
             )
             Spacer(Modifier.height(14.dp))
 
             if (showSettings) {
-                Box(Modifier.padding(horizontal = EdgePadding)) { SettingsScreen(settings = settings) }
+                Box(Modifier.padding(horizontal = EdgePadding)) { SettingsScreen(settings = settings, onMenu = { menu = it }, onMessage = { toast = it }) }
             } else if (showAllApps) {
                 AppsScreen(
                     apps = apps,
@@ -414,7 +420,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
                 Box(Modifier.padding(horizontal = EdgePadding)) {
                     MainTabs(
                         tabs = Tabs, selected = tab, onSelect = { tab = it }, focusRequesters = tabFocus,
-                        hidden = if (guest) setOf(TAB_WATCHLIST) else emptySet(),
+                        hidden = if (viewOnly) setOf(TAB_WATCHLIST) else emptySet(),
                     )
                 }
                 tabsState.SaveableStateProvider(tab) { when (tab) {
@@ -439,6 +445,8 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
                         allAppsFocus = allAppsTile,
                         updateState = if (guest) UpdateState.Idle else updateState,
                         guest = guest,
+                        travel = travel,
+                        lists = !viewOnly,
                     )
                     TAB_WATCHLIST -> WatchlistScreen(library, feeds, actions)
                     TAB_MOVIES -> MoviesScreen(feeds, actions, searchReset, library)
@@ -514,17 +522,32 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
                 val guestSsid = settings?.guestSsid?.takeIf { ssid ->
                     ssid.isNotBlank() && (settings?.guestSecurity == "nopass" || app.secrets.has(SecretStore.GUEST_WIFI))
                 }
-                if (guestSsid != null && !pinEntry) {
+                if ((guestSsid != null || travel) && !pinEntry) {
                     // Najpierw Wi-Fi dla gości (od razu kod QR), ustawienia dopiero po „Autoryzuj” i PIN-ie.
-                    val s = settings!!
-                    val qrText = remember(s.guestSsid, s.guestSecurity, s.guestHidden, showPanel) {
-                        guestWifiQrText(s.guestSsid, app.secrets.get(SecretStore.GUEST_WIFI), s.guestSecurity, s.guestHidden)
+                    if (guestSsid != null) {
+                        val s = settings!!
+                        val qrText = remember(s.guestSsid, s.guestSecurity, s.guestHidden, showPanel) {
+                            guestWifiQrText(s.guestSsid, app.secrets.get(SecretStore.GUEST_WIFI), s.guestSecurity, s.guestHidden)
+                        }
+                        GuestWifiQr(guestSsid, qrText)
                     }
-                    GuestWifiQr(guestSsid, qrText)
+                    // W trasie sieć zmienia się często, więc telewizor podłączy też najemca.
+                    if (travel) {
+                        PanelRow(
+                            "Sieć Wi-Fi telewizora", "Połącz telewizor z internetem", Icons.Filled.Settings,
+                            {
+                                showPanel = false
+                                runCatching {
+                                    context.startActivity(Intent(android.provider.Settings.ACTION_WIFI_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                }.onFailure { toast = "Nie udało się otworzyć ustawień Wi-Fi" }
+                            },
+                            modifier = Modifier.focusRequester(first), visible = showPanel,
+                        )
+                    }
                     PanelRow(
                         "Autoryzuj", "Ustawienia po wpisaniu PIN-u", Icons.Filled.Lock,
                         { pinEntry = true },
-                        modifier = Modifier.focusRequester(first), visible = showPanel,
+                        modifier = if (travel) Modifier else Modifier.focusRequester(first), visible = showPanel,
                     )
                 } else {
                     LaunchedEffect(Unit) {
@@ -609,7 +632,7 @@ fun LauncherScreen(goHomeSignal: StateFlow<Int>, initial: LauncherSettings?) {
             )
         }
 
-        if (idle && !blank) IdleScreen(haSummary, deepIdle, guest)
+        if (idle && !blank) IdleScreen(if (travel) null else haSummary, deepIdle, guest)
     }
 
 }

@@ -189,6 +189,15 @@ class LibraryStore(dir: File) {
         update { parsed }
     }
 
+    /** Kasuje listy z telewizora razem z kopiami (koniec „Naszego wyjazdu”). */
+    suspend fun clear() = mutex.withLock {
+        _state.value = Library()
+        withContext(Dispatchers.IO) {
+            listOf(file, backup).forEach { f -> listOf("", ".tmp", ".uszkodzony").forEach { File(f.path + it).delete() } }
+        }
+        Unit
+    }
+
     /** Sprawdza plik kopii, zanim cokolwiek zmieni; zły plik = wyjątek i lista zostaje, jaka była. */
     private fun parseBackup(json: String): Library {
         val o = runCatching { JSONObject(json) }.getOrNull()

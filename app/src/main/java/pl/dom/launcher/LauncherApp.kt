@@ -27,6 +27,8 @@ class LauncherApp : Application() {
         private set
     lateinit var ha: HomeAssistant
         private set
+    lateinit var travel: pl.dom.launcher.data.Travel
+        private set
 
     /** Zadania w tle niezależne od ekranu (np. odświeżenie po zmianach z telefonu). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -45,9 +47,11 @@ class LauncherApp : Application() {
         apps = AppsRepository(this)
         updater = Updater(this)
         media = MediaRepository(this, settings, secrets, apps)
+        travel = pl.dom.launcher.data.Travel(settings, secrets, media)
         ha = HomeAssistant(settings, secrets, scope).also { it.start() }
+        scope.launch { runCatching { travel.clean() } }
         // Tryb gościa musi być znany także wtedy, gdy ekran Doma nie jest otwarty (dymki z powiadomieniami).
-        scope.launch { settings.flow.collect { pl.dom.launcher.ui.GuestMode.on.value = it.guestMode } }
+        scope.launch { settings.flow.collect { pl.dom.launcher.ui.GuestMode.apply(it) } }
         scope.launch { media.followOwner() }
         media.onNews = { title, message ->
             ha.show(pl.dom.launcher.ha.HaNotification(title = title, message = message, seconds = 12))

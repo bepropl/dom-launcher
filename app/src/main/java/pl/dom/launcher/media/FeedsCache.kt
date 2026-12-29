@@ -11,15 +11,15 @@ import java.io.File
  * Klucz API z adresów obrazków Emby nie trafia do pliku.
  */
 class FeedsCache(dir: File) {
-    data class Saved(val feeds: Feeds, val recentNas: List<MediaItem>, val savedAt: Long)
+    data class Saved(val feeds: Feeds, val recentNas: List<MediaItem>, val savedAt: Long, val rankedFor: String? = null)
 
     private val file = File(dir, "feeds.json")
 
-    fun save(owner: String, feeds: Feeds, recentNas: List<MediaItem>, embyKey: String?) {
+    fun save(owner: String, feeds: Feeds, recentNas: List<MediaItem>, embyKey: String?, rankedFor: String? = null) {
         fun items(list: List<MediaItem>) = JSONArray(list.map(::item))
         fun emby(list: List<EmbyItem>) = JSONArray(list.map { embyItem(it, embyKey) })
         fun because(b: Because?): Any = b?.let { JSONObject().put("seed", it.seed).put("items", items(it.items)) } ?: JSONObject.NULL
-        val o = JSONObject().put("version", 1).put("owner", owner).put("at", System.currentTimeMillis())
+        val o = JSONObject().put("version", 1).put("owner", owner).put("at", System.currentTimeMillis()).putOpt("rankedFor", rankedFor)
             .put("movies", items(feeds.movies)).put("shows", items(feeds.shows))
             .put("embyResume", emby(feeds.embyResume)).put("embyMovies", emby(feeds.embyMovies)).put("embyShows", emby(feeds.embyShows))
             .put("becauseMovies", because(feeds.becauseMovies)).put("becauseShows", because(feeds.becauseShows))
@@ -42,8 +42,14 @@ class FeedsCache(dir: File) {
             ),
             recentNas = items("recentNas"),
             savedAt = o.optLong("at"),
+            // Pusty napis też coś znaczy: żadnego serwisu nie było.
+            rankedFor = if (o.has("rankedFor")) o.getString("rankedFor") else null,
         )
     }.getOrNull()
+
+    fun clear() {
+        file.delete()
+    }
 
     private fun item(m: MediaItem) = JSONObject()
         .put("id", m.tmdbId).put("type", m.type.name).put("title", m.title)

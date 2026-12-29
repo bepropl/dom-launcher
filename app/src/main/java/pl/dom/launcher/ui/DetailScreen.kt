@@ -114,7 +114,7 @@ fun DetailScreen(
         when {
             details == null -> Text("Wczytuję…", fontSize = 12.sp, color = Palette.Muted, modifier = Modifier.align(Alignment.Center))
             d == null -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(details?.exceptionOrNull()?.message ?: "Nie udało się wczytać", fontSize = 12.sp, color = Palette.Soft)
+                Text(pl.dom.launcher.util.screenError(details?.exceptionOrNull(), "Nie udało się wczytać"), fontSize = 12.sp, color = Palette.Soft)
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = { reload++ }, modifier = Modifier.focusRequester(mainButton)) { Text("Spróbuj ponownie", fontSize = 11.sp) }
                 LaunchedEffect(Unit) { delay(50); runCatching { mainButton.requestFocus() } }
@@ -160,6 +160,7 @@ private fun DetailContent(
     }
     val nas = nasLive ?: nasInfo?.first
     val guest by GuestMode.on.collectAsState()
+    val viewOnly by GuestMode.viewOnly.collectAsState()
     // Tryb gościa: bez „Oglądaj”, gdy tytułu nie da się tu włączyć – wtedy pierwszy jest zwiastun albo „Wróć”.
     val nowhere = guest && nas?.available != true && item.provider == null
 
@@ -247,19 +248,19 @@ private fun DetailContent(
             }
             if (d.trailerKey != null && !nowhere) OutlinedButton(onClick = onTrailer) { Text("Zwiastun", fontSize = 11.sp) }
             // Przyciski zawsze w tym samym miejscu – zmienia się tylko napis, więc kursor nie ginie.
-            // Tryb gościa: tylko oglądanie i zwiastun.
-            if (!guest && item.type == MediaType.TV) {
+            // Tryb gościa i najemca w podróży: tylko oglądanie i zwiastun.
+            if (!viewOnly && item.type == MediaType.TV) {
                 OutlinedButton(onClick = { actions.menuForFollow(item.tmdbId, item.title, followed != null) }) {
                     Text(if (followed != null) "Obserwujecie ✓" else "Obserwuj…", fontSize = 11.sp)
                 }
             }
-            if (!guest && item.type == MediaType.MOVIE) {
+            if (!viewOnly && item.type == MediaType.MOVIE) {
                 val watched = library.isWatched(MediaType.MOVIE, item.tmdbId)
                 OutlinedButton(onClick = { actions.toggleMovieWatched(item, watched) }) {
                     Text(if (watched) "Obejrzany ✓" else "Obejrzany", fontSize = 11.sp)
                 }
             }
-            if (!guest) OutlinedButton(onClick = {
+            if (!viewOnly) OutlinedButton(onClick = {
                 if (followed != null) actions.explainFollowedOnList(followed.started)
                 else actions.toggleWatchlist(item.type, item.tmdbId, item.title, onList)
             }) {
