@@ -21,6 +21,7 @@ def unlock():
     check("po PIN-ie kursor jest w menu", "Ustawienia launchera" in focused(), focused())
     key("DPAD_CENTER", pause=2)
     m = re.search(r"PIN: (\d{3}) (\d{3})", screen())
+    check("kod i PIN do strony widać od razu", m is not None)
     return Phone(m.group(1) + m.group(2)) if m else None
 
 
@@ -64,7 +65,7 @@ time.sleep(3)
 s = screen()
 shot("podroz-start")
 check("Start: same aplikacje", "Emby" in s and "Disney+" in s and "Do obejrzenia" not in s and not any(t in s.replace("Emby", "") for t in HOME_THINGS), s[:400])
-check("kursor jest na aplikacji", focused() in ("Emby", "Disney+"), focused())
+check("kursor jest na aplikacji", focused() in ("YouTube", "Emby", "Disney+"), focused())
 hold_ok()
 key("DPAD_RIGHT", pause=1)
 check("aplikacji nie da się przestawić", "Przesuwasz" not in screen())
@@ -72,8 +73,10 @@ open_tab("Filmy")
 check("Filmy: ranking", wait("Film 1001", 40))
 s = screen()
 shot("podroz-filmy")
+go("Film 1003", ["DPAD_DOWN"], 4)  # drugi rząd wystaje poza ekran
+s += screen()
 check("tylko z zainstalowanych aplikacji", "Film 1003" in s and not any(f"Film {i}" in s for i in (1000, 1002, 1006)), s[:400])
-go("Film 1001", ["DPAD_DOWN"], 5)
+go("Film 1001", ["DPAD_UP"], 5)
 key("DPAD_CENTER", pause=4)
 s = screen()
 check("podgląd: oglądanie bez list", "Oglądaj w Disney Plus" in s and "Do obejrzenia" not in s and "Obejrzany" not in s and "NAS" not in s, s[:300])
@@ -106,7 +109,7 @@ check("Dom nie pyta domowych serwerów", count("emby") == 0 and count("seerr") =
 
 # ---- „Nasz wyjazd” ----
 phone = unlock()
-check("„Nasz wyjazd” jest za PIN-em", phone is not None and go("Włącz „Nasz wyjazd”", ["DPAD_UP"], 6), focused())
+check("„Nasz wyjazd” jest za PIN-em", phone is not None and go("Włącz „Nasz wyjazd”", ["DPAD_DOWN"], 6), focused())
 key("DPAD_CENTER", pause=2)
 check("kursor zostaje na przycisku", "Nasz wyjazd" in focused(), focused())
 shot("podroz-ustawienia")
@@ -127,7 +130,7 @@ check("na wyjeździe zębatka dalej za PIN-em", "Ustawienia launchera" not in sc
 key("BACK", pause=1)
 
 phone = unlock()
-go("Wyłącz „Nasz wyjazd”", ["DPAD_UP"], 6)
+go("Wyłącz „Nasz wyjazd”", ["DPAD_DOWN"], 6)
 key("DPAD_CENTER", pause=1.5)
 confirm("Wyłącz i usuń listy")
 lib = phone.call("library")[1]

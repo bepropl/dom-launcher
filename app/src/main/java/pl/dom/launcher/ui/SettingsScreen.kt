@@ -103,12 +103,44 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
             .padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        val hasPin = app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN)
+        // Przyciski trybu są, gdy jest PIN (albo tryb już włączony).
+        val modeButtons = hasPin || settings?.limited == true
         Text("Ustawienia", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+
+        Section {
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(150.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (qr != null) Image(qr, contentDescription = "Kod QR strony konfiguracji", modifier = Modifier.fillMaxSize())
+                    else Text("Brak sieci", color = Color.Black, fontSize = 11.sp)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Konfiguracja z telefonu", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+                    Text(
+                        if (settings?.travel == true) "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucz TMDB, wybierzesz serwisy, ułożysz aplikacje i wczytasz listy na „Nasz wyjazd”."
+                        else "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucze Home Assistanta, Emby i TMDB, wybierzesz serwisy, obserwowane seriale i ułożysz aplikacje.",
+                        fontSize = 10.sp, color = Palette.Soft,
+                    )
+                    Text(url ?: "Telewizor nie ma połączenia z siecią.", fontSize = 11.sp, color = Palette.Amber)
+                    Text("PIN: ${pin.chunked(3).joinToString(" ")}", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+                    Text(
+                        when (serverRunning) {
+                            null -> "Uruchamiam stronę…"
+                            true -> "Strona działa, dopóki ten ekran jest otwarty."
+                            false -> "Nie udało się uruchomić strony (port ${ConfigServer.PORT} zajęty?)."
+                        },
+                        fontSize = 9.sp, color = Palette.Muted,
+                    )
+                }
+            }
+        }
 
         Section {
             Text("Tryb telewizora", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
             val mode = settings?.mode ?: TvMode.HOME
-            val hasPin = app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN)
             Text(
                 when {
                     mode == TvMode.GUEST -> "Gościa: bez domku, osób w domu i powiadomień, tylko ulubione aplikacje; zębatka za PIN-em."
@@ -121,10 +153,11 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
             fun switch(m: TvMode) {
                 scope.launch { runCatching { app.travel.setMode(m) }.onFailure { onMessage(it.message ?: "Nie udało się zmienić trybu") } }
             }
-            if (mode != TvMode.HOME || hasPin) {
+            if (modeButtons) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     listOf(TvMode.HOME to "Domowy", TvMode.GUEST to "Gościa", TvMode.TRAVEL to "Podróżny").forEach { (m, label) ->
-                        Button(onClick = {
+                        // Kursor zaczyna pod kodem QR, żeby kod i PIN były od razu widoczne.
+                        Button(modifier = if (m == mode) Modifier.focusRequester(firstButton) else Modifier, onClick = {
                             when {
                                 m == mode -> Unit
                                 m == TvMode.TRAVEL -> onMenu(
@@ -167,36 +200,6 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
         }
 
         Section {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(150.dp).background(Color.White, RoundedCornerShape(8.dp)).padding(6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (qr != null) Image(qr, contentDescription = "Kod QR strony konfiguracji", modifier = Modifier.fillMaxSize())
-                    else Text("Brak sieci", color = Color.Black, fontSize = 11.sp)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Konfiguracja z telefonu", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
-                    Text(
-                        if (settings?.travel == true) "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucz TMDB, wybierzesz serwisy, ułożysz aplikacje i wczytasz listy na „Nasz wyjazd”."
-                        else "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucze Home Assistanta, Emby i TMDB, wybierzesz serwisy, obserwowane seriale i ułożysz aplikacje.",
-                        fontSize = 10.sp, color = Palette.Soft,
-                    )
-                    Text(url ?: "Telewizor nie ma połączenia z siecią.", fontSize = 11.sp, color = Palette.Amber)
-                    Text("PIN: ${pin.chunked(3).joinToString(" ")}", fontSize = 18.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
-                    Text(
-                        when (serverRunning) {
-                            null -> "Uruchamiam stronę…"
-                            true -> "Strona działa, dopóki ten ekran jest otwarty."
-                            false -> "Nie udało się uruchomić strony (port ${ConfigServer.PORT} zajęty?)."
-                        },
-                        fontSize = 9.sp, color = Palette.Muted,
-                    )
-                }
-            }
-        }
-
-        Section {
             Text("Dom jako ekran główny", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
             val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
             val overrideOn = remember(lifecycleState) { HomeOverrideService.isEnabled(context) }
@@ -205,7 +208,7 @@ fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = 
                 else "Włącz usługę „Dom – ekran główny” w Ułatwieniach dostępu. Wtedy Home i włączenie telewizora zawsze otworzą Dom (jak „Override” w Projectivy).",
                 fontSize = 10.sp, color = if (overrideOn) Palette.Ok else Palette.Soft,
             )
-            Button(modifier = Modifier.focusRequester(firstButton), onClick = {
+            Button(modifier = if (modeButtons) Modifier else Modifier.focusRequester(firstButton), onClick = {
                 runCatching {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
