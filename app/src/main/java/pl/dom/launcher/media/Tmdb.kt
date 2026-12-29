@@ -17,7 +17,7 @@ class Tmdb(private val key: () -> String?) {
         val query = (mapOf("language" to "pl-PL") + params + (if (bearer) emptyMap() else mapOf("api_key" to k)))
             .entries.joinToString("&") { "${it.key}=${it.value.urlEncode()}" }
         val headers = if (bearer) mapOf("Authorization" to "Bearer $k") else emptyMap()
-        return httpGetJson("https://api.themoviedb.org/3$path?$query", headers)
+        return httpGetJson("${pl.dom.launcher.BuildConfig.TMDB_API}$path?$query", headers)
     }
 
     fun search(text: String): List<MediaItem> =

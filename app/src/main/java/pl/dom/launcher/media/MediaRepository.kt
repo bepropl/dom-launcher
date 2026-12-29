@@ -39,7 +39,7 @@ class MediaRepository(
     private val settings: SettingsRepository,
     private val secrets: SecretStore,
 ) {
-    val library = LibraryStore(context)
+    val library = LibraryStore(context.filesDir)
     private val tmdb = Tmdb { secrets.get(SecretStore.TMDB_KEY) }
 
     /** Logo serwisów z TMDB (nazwa → ścieżka); zapisane w pliku, żeby były od razu po starcie. */
@@ -125,6 +125,11 @@ class MediaRepository(
 
     private val refreshLock = Mutex()
     @Volatile private var lastRefreshAt = 0L
+    @Volatile private var lastTryAt = 0L
+    @Volatile private var tmdbFailed = false
+    @Volatile private var embyFailed = false
+    @Volatile private var retryWait = 0L
+    private val retry = pl.dom.launcher.util.Backoff(first = RETRY_MS, max = 30 * RETRY_MS)
     @Volatile private var lastShowsAt = 0L
     private val polish by lazy { PolishPosters(context, tmdb) }
 
@@ -139,13 +144,46 @@ class MediaRepository(
     suspend fun refreshIfDue() {
         val now = System.currentTimeMillis()
         when {
-            now - lastRefreshAt > FULL_REFRESH_MS -> refresh()
+            now - lastRefreshAt > FULL_REFRESH_MS && now - lastTryAt > RETRY_MS -> refresh()
             now - lastShowsAt > SHOWS_REFRESH_MS -> {
                 refreshShows()
                 refreshEmbyResume()
             }
             else -> refreshEmbyResume()
         }
+    }
+
+    /** Po nieudanym odświeżeniu (np. brak sieci tuż po włączeniu telewizora) próbuje jeszcze raz. */
+    suspend fun retryIfFailed() {
+        if (System.currentTimeMillis() - lastTryAt < retryWait) return
+        when {
+            tmdbFailed -> refresh()
+            embyFailed -> refreshEmby()
+        }
+    }
+
+    /** Same listy z Emby (NAS mógł być wyłączony przy pełnym odświeżeniu) – bez pytania TMDB. */
+    private suspend fun refreshEmby() = refreshLock.withLock {
+        val lists = withContext(Dispatchers.IO) {
+            val client = emby(settings.current().embyUrl) ?: return@withContext null
+            runCatching { Triple(client.resume(), client.latest(movies = true), client.latest(movies = false)) }.getOrNull()
+        }
+        noteResult(tmdb = tmdbFailed, emby = lists == null)
+        if (lists != null) {
+            _feeds.value = _feeds.value.copy(
+                embyResume = lists.first, embyMovies = lists.second, embyShows = lists.third,
+                problems = _feeds.value.problems.filterNot { it.startsWith(EMBY_PROBLEM) },
+            )
+        }
+    }
+
+    /** Zapamiętuje, co się nie udało; przerwy między próbami rosną od minuty do pół godziny. */
+    private fun noteResult(tmdb: Boolean, emby: Boolean) {
+        lastTryAt = System.currentTimeMillis()
+        tmdbFailed = tmdb
+        embyFailed = emby
+        if (!tmdb && !emby) retry.connected()
+        retryWait = if (tmdb || emby) retry.take() else 0L
     }
 
     /** Tylko obserwowane seriale (nowe odcinki, daty premier). */
@@ -172,6 +210,9 @@ class MediaRepository(
     suspend fun refresh() = refreshLock.withLock {
         _feeds.value = _feeds.value.copy(loading = true)
         val problems = mutableListOf<String>()
+        val previous = _feeds.value
+        var tmdbDown = false
+        var embyDown = false
         val result = withContext(Dispatchers.IO) {
             val s = settings.current()
             var movies = emptyList<MediaItem>()
@@ -238,6 +279,10 @@ class MediaRepository(
                     if (s.providers.isNotEmpty()) becauseShows = runCatching { because(MediaType.TV, s.providers) }.getOrNull()
                         ?.let { b -> b.copy(items = runCatching { polish.apply(b.items) }.getOrDefault(b.items)) }
                     if (movies.isEmpty() && shows.isEmpty()) problems += "TMDB nie odpowiada – sprawdź klucz i połączenie."
+                    // Bez odpowiedzi zostaje to, co było – a za chwilę próbujemy znowu.
+                    if (movies.isEmpty() || shows.isEmpty()) tmdbDown = true
+                    if (movies.isEmpty()) { movies = previous.movies; becauseMovies = becauseMovies ?: previous.becauseMovies }
+                    if (shows.isEmpty()) { shows = previous.shows; becauseShows = becauseShows ?: previous.becauseShows }
                 }
             }
             var resume = emptyList<EmbyItem>()
@@ -248,12 +293,21 @@ class MediaRepository(
                     resume = emby.resume()
                     embyMovies = emby.latest(movies = true)
                     embyShows = emby.latest(movies = false)
-                }.onFailure { problems += "Nie mogę połączyć się z Emby: ${it.message}" }
+                }.onFailure {
+                    problems += "$EMBY_PROBLEM: ${it.message}"
+                    embyDown = true
+                    resume = previous.embyResume
+                    embyMovies = previous.embyMovies
+                    embyShows = previous.embyShows
+                }
             }
             Feeds(movies, shows, resume, embyMovies, embyShows, becauseMovies, becauseShows, problems, loading = false)
         }
-        lastRefreshAt = System.currentTimeMillis()
-        lastShowsAt = lastRefreshAt
+        noteResult(tmdb = tmdbDown, emby = embyDown)
+        if (!tmdbDown) {
+            lastRefreshAt = lastTryAt
+            lastShowsAt = lastTryAt
+        }
         result.problems.forEach { pl.dom.launcher.util.ErrorLog.add("Seriale i filmy", it) }
         _feeds.value = result
         runCatching { refreshNas() }
@@ -645,7 +699,15 @@ class MediaRepository(
     /** Anuluje zamówienie na NAS. Null = OK, inaczej opis błędu. */
     suspend fun cancelNas(type: MediaType, tmdbId: Int): String? {
         val client = seerr(settings.current().seerrUrl) ?: return "Seerr nie jest skonfigurowany."
-        val error = withContext(Dispatchers.IO) { runCatching { client.cancel(type, tmdbId) }.exceptionOrNull() }
+        val wasDownloading = _nas.value[nasKey(type, tmdbId)]?.downloading == true
+        val error = withContext(Dispatchers.IO) {
+            runCatching {
+                // Emby widzi pliki na NAS-ie niezależnie od Seerr.
+                val onNas = emby(settings.current().embyUrl)?.findByTmdb(type == MediaType.MOVIE, tmdbId) != null
+                if (onNas) throw HttpException(0, "tytuł jest już w Emby – nic nie skasowałem.")
+                client.cancel(type, tmdbId, wasDownloading)
+            }.exceptionOrNull()
+        }
         if (error != null) {
             pl.dom.launcher.util.ErrorLog.add("Seerr", "Anulowanie nie przeszło: ${error.message}")
             return "Nie udało się anulować: ${error.message}"
@@ -663,7 +725,12 @@ class MediaRepository(
     /** Profil Emby, z którego Dom bierze dane (w trybie gościa – profil gościa). */
     @Volatile var embyProfile: String? = null
         set(value) {
-            if (field != value) { field = value; embyClient = null }
+            if (field != value) {
+                field = value
+                embyClient = null
+                // Inny profil = inne dane; starych nie pokazujemy nawet na chwilę.
+                _feeds.value = _feeds.value.copy(embyResume = emptyList(), embyMovies = emptyList(), embyShows = emptyList())
+            }
         }
 
     private fun emby(url: String): Emby? {
@@ -690,5 +757,7 @@ class MediaRepository(
     companion object {
         const val FULL_REFRESH_MS = 24 * 3600_000L
         const val SHOWS_REFRESH_MS = 6 * 3600_000L
+        const val RETRY_MS = 60_000L
+        private const val EMBY_PROBLEM = "Nie mogę połączyć się z Emby"
     }
 }

@@ -127,6 +127,7 @@ class MediaActions(
                 "Anulować pobieranie „$title” na NAS?",
                 listOf(
                     MenuAction("Tak, anuluj") {
+                        toast("Sprawdzam, czy nic się jeszcze nie pobrało – to może potrwać do 2 minut")
                         run("Anulowano pobieranie „$title”") { media.cancelNas(type, tmdbId)?.let { throw IllegalStateException(it) } }
                     },
                     MenuAction("Nie") {},
@@ -436,6 +437,9 @@ class MediaActions(
             MenuRequest(
                 item.title,
                 buildList {
+                    if (media.nas.value[pl.dom.launcher.media.nasKey(item.type, item.tmdbId)]?.available == true) {
+                        add(MenuAction("Oglądaj w Emby (NAS)") { launchEmby(item.type, item.tmdbId) })
+                    }
                     add(MenuAction(item.provider?.let { "Oglądaj w $it" } ?: "Oglądaj") { launchProvider(item.provider, item.title, item.type, item.tmdbId) })
                     if (lib.isOnWatchlist(item.type, item.tmdbId)) {
                         add(MenuAction("Usuń z „Do obejrzenia”") { run("Usunięto z listy") { media.removeFromWatchlist(item.type, item.tmdbId) } })
@@ -452,6 +456,11 @@ class MediaActions(
                     } else if (!lib.isWatched(MediaType.MOVIE, item.tmdbId)) {
                         add(MenuAction("Obejrzany") { run("„${item.title}” w obejrzanych") { media.markMovieWatched(item.tmdbId, item.title, item.posterPath) } })
                     }
+                    val nas = media.nas.value[pl.dom.launcher.media.nasKey(item.type, item.tmdbId)]
+                    if (media.hasSeerr && (nas == null || nas.status == 4)) {
+                        add(MenuAction(if (nas == null) "Pobierz na NAS" else "Pobierz resztę na NAS") { menuOpenedAt = 0; askNasRequestFor(item.type, item.tmdbId, item.title) })
+                    }
+                    if (nas?.requested == true) add(MenuAction("Anuluj pobieranie na NAS") { menuOpenedAt = 0; askNasCancel(item.type, item.tmdbId, item.title) })
                     add(MenuAction("Nie interesuje mnie") { run("„${item.title}” nie będzie już polecany") { media.hide(item.type, item.tmdbId, item.title) } })
                 },
             ),

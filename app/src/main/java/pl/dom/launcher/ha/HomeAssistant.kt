@@ -151,7 +151,7 @@ class HomeAssistant(
     }
 
     private suspend fun connectLoop(url: String, pin: String?) {
-        var wait = 5_000L
+        val backoff = pl.dom.launcher.util.Backoff()
         while (true) {
             val token = secrets.get(SecretStore.HA_TOKEN)
             if (url.isBlank() || token.isNullOrBlank()) {
@@ -162,7 +162,7 @@ class HomeAssistant(
             }
             _status.value = HaStatus.Connecting
             try {
-                runSocket(url, token, pin)
+                runSocket(url, token, pin, onConnected = backoff::connected)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -173,9 +173,7 @@ class HomeAssistant(
                     else -> Unit
                 }
             }
-            delay(wait)
-            wait = (wait * 2).coerceAtMost(60_000L)
-            if (_status.value == HaStatus.Connected) wait = 5_000L
+            delay(backoff.take())
         }
     }
 
@@ -190,7 +188,7 @@ class HomeAssistant(
         return HaStatus.Error(e.message ?: e.javaClass.simpleName)
     }
 
-    private suspend fun runSocket(url: String, token: String, pin: String?) {
+    private suspend fun runSocket(url: String, token: String, pin: String?, onConnected: () -> Unit) {
         val client = HaTls.client(pin)
         http = HaTls.client(pin, readTimeoutSeconds = 15)
         baseUrl = url
@@ -220,6 +218,7 @@ class HomeAssistant(
                         send(socket, JSONObject().put("type", "subscribe_events").put("event_type", "state_changed"))
                         send(socket, JSONObject().put("type", "subscribe_events").put("event_type", NOTIFY_EVENT))
                         _status.value = HaStatus.Connected
+                        onConnected()
                     }
                     "result" -> if (msg.optInt("id") == statesRequest && msg.optBoolean("success")) {
                         val list = msg.optJSONArray("result")

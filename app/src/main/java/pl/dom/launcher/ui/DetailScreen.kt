@@ -148,7 +148,8 @@ private fun DetailContent(
     onOpen: (DetailRequest) -> Unit,
 ) {
     val item = d.item
-    val followed = library.shows.firstOrNull { it.tmdbId == item.tmdbId }
+    // Film i serial mogą mieć w TMDB ten sam numer, więc obserwowanego szukamy tylko dla seriali.
+    val followed = library.followedShow(item.type, item.tmdbId)
     val onList = library.isOnWatchlist(item.type, item.tmdbId)
     // NAS (Seerr): stan na żywo z mapy + przy otwarciu dokładny stan sezonów.
     val app = LauncherApp.from(androidx.compose.ui.platform.LocalContext.current)

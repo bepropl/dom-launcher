@@ -1,6 +1,5 @@
 package pl.dom.launcher.media
 
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -10,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import pl.dom.launcher.util.SafeFile
 import java.io.File
 
 /** Obserwowany serial i miejsce, do którego go obejrzeliście. */
@@ -144,6 +144,7 @@ data class Library(
 ) {
     fun isWatched(type: MediaType, id: Int) = history.any { it.tmdbId == id && it.type == type }
     fun isHidden(type: MediaType, id: Int) = hidden.any { it.tmdbId == id && it.type == type }
+    fun followedShow(type: MediaType, id: Int) = if (type == MediaType.TV) shows.firstOrNull { it.tmdbId == id } else null
     fun isFollowed(id: Int) = shows.any { it.tmdbId == id }
     fun isOnWatchlist(type: MediaType, id: Int) = watchlist.any { it.tmdbId == id && it.type == type }
 
@@ -160,28 +161,66 @@ data class Library(
     }
 }
 
-/** Lista seriali i filmów zapisana w pliku library.json na telewizorze. */
-class LibraryStore(context: Context) {
+/**
+ * Lista seriali i filmów zapisana w pliku library.json na telewizorze.
+ * Obok leży library.bak.json – ostatnia dobra wersja, używana, gdy główny plik jest uszkodzony.
+ */
+class LibraryStore(dir: File) {
 
-    private val file = File(context.filesDir, "library.json")
+    private val file = File(dir, "library.json")
+    private val backup = File(dir, "library.bak.json")
     private val mutex = Mutex()
     private val _state = MutableStateFlow(load())
     val state: StateFlow<Library> = _state.asStateFlow()
 
     suspend fun update(transform: (Library) -> Library) = mutex.withLock {
         val updated = transform(_state.value)
+        if (updated == _state.value) return@withLock
         _state.value = updated
-        withContext(Dispatchers.IO) { file.writeText(toJson(updated).toString()) }
+        withContext(Dispatchers.IO) { SafeFile.write(file, toJson(updated).toString()) }
     }
 
     fun export(): String = toJson(_state.value).toString(2)
 
     suspend fun import(json: String) {
-        val parsed = fromJson(JSONObject(json))
+        val parsed = parseBackup(json)
+        // Dotychczasowa lista zostaje w kopii na telewizorze.
+        withContext(Dispatchers.IO) { runCatching { SafeFile.write(backup, toJson(_state.value).toString()) } }
         update { parsed }
     }
 
-    private fun load(): Library = runCatching { fromJson(JSONObject(file.readText())) }.getOrDefault(Library())
+    /** Sprawdza plik kopii, zanim cokolwiek zmieni; zły plik = wyjątek i lista zostaje, jaka była. */
+    private fun parseBackup(json: String): Library {
+        val o = runCatching { JSONObject(json) }.getOrNull()
+            ?: throw IllegalArgumentException("To nie jest plik kopii zapasowej Doma. Lista została bez zmian.")
+        val lists = listOf("shows", "watchlist", "history", "hidden")
+        if (o.optJSONArray("shows") == null && o.optJSONArray("watchlist") == null) {
+            throw IllegalArgumentException("W tym pliku nie ma listy seriali ani filmów. Lista została bez zmian.")
+        }
+        val total = lists.sumOf { o.optJSONArray(it)?.length() ?: 0 }
+        if (total == 0) throw IllegalArgumentException("Ta kopia jest pusta. Lista została bez zmian.")
+        val parsed = fromJson(o)
+        val ids = parsed.shows.map { it.tmdbId } + parsed.watchlist.map { it.tmdbId } + parsed.history.map { it.tmdbId } + parsed.hidden.map { it.tmdbId }
+        if (ids.size != total || ids.any { it <= 0 }) {
+            throw IllegalArgumentException("Plik kopii jest uszkodzony. Lista została bez zmian.")
+        }
+        return parsed
+    }
+
+    private fun read(f: File): Library? = runCatching { fromJson(JSONObject(f.readText())) }.getOrNull()
+
+    private fun load(): Library {
+        read(file)?.let { good ->
+            runCatching { SafeFile.write(backup, file.readText()) }
+            return good
+        }
+        if (file.exists()) {
+            // Uszkodzony plik odkładamy, żeby dało się go jeszcze obejrzeć, i bierzemy ostatnią dobrą wersję.
+            runCatching { file.copyTo(File(file.path + ".uszkodzony"), overwrite = true) }
+            runCatching { pl.dom.launcher.util.ErrorLog.add("Lista seriali", "Plik był uszkodzony – wczytano ostatnią kopię.") }
+        }
+        return read(backup) ?: Library()
+    }
 
     private fun toJson(lib: Library) = JSONObject()
         .put("version", 2)

@@ -42,21 +42,27 @@ class Updater(private val context: Context) {
     @Volatile
     private var lastCheckAt = 0L
 
+    @Volatile
+    private var lastTryAt = 0L
+
     val currentVersionName: String get() = BuildConfig.VERSION_NAME
 
     /** Sprawdza najwyżej co kilka godzin (wywoływane przy powrocie na ekran główny). */
     suspend fun checkIfDue() {
-        if (System.currentTimeMillis() - lastCheckAt > CHECK_INTERVAL_MS) check()
+        val now = System.currentTimeMillis()
+        // Po nieudanym sprawdzeniu (np. brak sieci tuż po włączeniu telewizora) próbujemy znowu po kilku minutach.
+        if (now - lastCheckAt > CHECK_INTERVAL_MS && now - lastTryAt > RETRY_MS) check()
     }
 
     suspend fun check() {
         val current = _state.value
         if (current is UpdateState.Downloading || current is UpdateState.Installing) return
+        lastTryAt = System.currentTimeMillis()
         _state.value = UpdateState.Checking
         _state.value = withContext(Dispatchers.IO) {
             runCatching {
-                lastCheckAt = System.currentTimeMillis()
                 val info = latestRelease()
+                lastCheckAt = System.currentTimeMillis()
                 if (info != null && info.versionCode > BuildConfig.VERSION_CODE) UpdateState.Available(info)
                 else UpdateState.UpToDate
             }.getOrElse {
@@ -172,5 +178,6 @@ class Updater(private val context: Context) {
 
     companion object {
         private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        private const val RETRY_MS = 5 * 60 * 1000L
     }
 }

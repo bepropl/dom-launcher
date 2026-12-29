@@ -32,6 +32,11 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/dom.jks"
           echo "SIGNING_KEYSTORE_FILE=$RUNNER_TEMP/dom.jks" >> "$GITHUB_ENV"
 
+      - name: Testy
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest
+
       - name: Budowanie
         env:
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
