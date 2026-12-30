@@ -26,21 +26,15 @@ def unlock():
 
 
 def offline(on):
-    """Emulator ma też Ethernet, więc samo wyłączenie Wi-Fi nie odcina internetu."""
-    if on:
-        print(adb("root").strip())
-        adb("wait-for-device")
-        time.sleep(2)
-        sh("svc wifi disable; svc data disable; ip link set eth0 down")
-        time.sleep(4)
-        if "0% packet loss" in re.sub(r"\b100% packet loss", "", sh("ping -c 1 -W 2 10.0.2.2")):
-            # Bez roota: odcięcie sieci samemu Domowi.
-            print(sh(f"cmd connectivity set-chain3-enabled true; cmd connectivity set-package-networking-enabled false {PKG}"))
-        print(sh("id -u; ip -br addr; ping -c 1 -W 2 10.0.2.2 2>&1 | tail -3"))
-    else:
-        sh(f"cmd connectivity set-package-networking-enabled true {PKG}; cmd connectivity set-chain3-enabled false")
-        sh("ip link set eth0 up; svc wifi enable; svc data enable")
-        time.sleep(15)
+    """Emulatorowi bez roota nie da się wyłączyć Ethernetu, więc zapora komputera odcina serwery, z którymi łączy się Dom."""
+    rule = "OUTPUT -o lo -p tcp --dport 9000 -j REJECT --reject-with tcp-reset"
+    subprocess.run(f"sudo iptables {'-I' if on else '-D'} {rule}", shell=True, check=True)
+    try:
+        log()
+        reachable = True
+    except OSError:
+        reachable = False
+    check("internet odcięty" if on else "internet wrócił", reachable != on)
 
 
 def confirm(option):
@@ -167,14 +161,13 @@ restart()
 open_tab("Filmy")
 s = screen()
 shot("podroz-bez-sieci")
-check("ikona pokazuje brak sieci", "Brak sieci" in s, s[:200])
 check("bez internetu filmy dalej są, bez błędów", "Film 1001" in s and "nie odpowiada" not in s and "Brak połączenia" not in s and "2005" not in s, s[:300])
 go("Film 1001", ["DPAD_DOWN"], 5)
 key("DPAD_CENTER", pause=4)
 s = screen()
 check("podgląd bez internetu mówi po ludzku", "Brak połączenia z internetem" in s and "Spróbuj ponownie" in focused(), s[:300])
-check("naprawdę nie było internetu", count("tmdb") == 0, count("tmdb"))
 offline(False)
+check("Dom nic w tym czasie nie pobrał", count("tmdb") == 0, count("tmdb"))
 key("DPAD_CENTER", pause=5)
 check("po powrocie internetu działa", wait("Oglądaj w Disney Plus", 20), screen()[:300])
 
