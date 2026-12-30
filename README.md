@@ -24,6 +24,12 @@ Własny ekran główny dla telewizora Sony Bravia z Google TV.
   - Start: zasłony i „Kontynuuj” z profilu Emby dla gości (wybierasz go w telefonie; bez profilu rzędu nie ma).
   - Filmy i Seriale: ranking tylko z tytułami, które da się obejrzeć na tym telewizorze – w zainstalowanej aplikacji serwisu albo w Emby.
 
+- **Tryb podróżny** (kamper na wynajem, przenośny projektor): bez domku, Home Assistanta, Emby i Seerr. Włączenie usuwa z telewizora klucze i adresy do domu oraz listy.
+  - Start: godzina, data i ulubione aplikacje. Filmy i Seriale: tylko tytuły z zainstalowanych aplikacji.
+  - Zębatka za PIN-em, bez niego tylko Wi-Fi: sieć telewizora i (gdy ją wpiszesz) kod QR dla gości.
+  - „Nasz wyjazd” (za PIN-em): włączony pokazuje „Do obejrzenia” i obserwowane seriale z pliku kopii wczytanego w telefonie, wyłączony usuwa je z telewizora.
+  - Oszczędza dane (mniejsze obrazki, ranking co 3 dni), a bez internetu pokazuje ostatnio zapisane listy.
+
 - **Home Assistant** (stałe połączenie WebSocket):
   - pasek u góry: pogoda, temperatura na zewnątrz i w domu, kto jest w domu,
   - światła na domku: włączona lampa rozjaśnia swój pokój,

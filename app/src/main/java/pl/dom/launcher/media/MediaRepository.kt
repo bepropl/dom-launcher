@@ -108,17 +108,19 @@ class MediaRepository(
     @Volatile private var rankedFor: String? = null
 
     /**
-     * Serwisy do oglądania na tym telewizorze. Zwykle te zaznaczone w telefonie; w trybie gościa tylko te,
+     * Serwisy do oglądania na tym telewizorze. Zwykle te zaznaczone w telefonie; w trybie gościa i w podróży tylko te,
      * których aplikacja jest tu zainstalowana (a gdy nic nie zaznaczono – wszystkie zainstalowane).
      */
     private suspend fun services(s: LauncherSettings): List<StreamingProvider> {
-        if (!s.guestMode) return s.providers
+        if (!s.limited) return s.providers
         kotlinx.coroutines.withTimeoutOrNull(10_000) { apps.apps.first { it.isNotEmpty() } }
         val list = s.providers.ifEmpty {
             allProviders.ifEmpty { withContext(Dispatchers.IO) { tmdb.providers() }.also { allProviders = it } }
         }
         return list.filter { apps.findByName(it.name) != null }
     }
+
+    private suspend fun servicesHere(): List<StreamingProvider> = settings.current().let { s -> attempt { services(s) } ?: s.providers }
 
     @Synchronized
     private fun saveProviderCache() = runCatching {
@@ -128,11 +130,11 @@ class MediaRepository(
     }
 
     /** Dopisuje serwis (jeśli to któryś z Waszych) do tytułów, które go nie mają; wynik pamięta 3 dni. */
-    private suspend fun withProviders(items: List<MediaItem>, mine: List<StreamingProvider>, limit: Int = 80): List<MediaItem> {
+    private suspend fun withProviders(items: List<MediaItem>, mine: List<StreamingProvider>, limit: Int = 80, days: Int = 3): List<MediaItem> {
         if (mine.isEmpty()) return items
         useProvidersOf(mine)
         val now = System.currentTimeMillis()
-        val ttl = 3 * 24 * 3600_000L
+        val ttl = days * 24 * 3600_000L
         val todo = items.filter { it.provider == null }.take(limit)
             .filter { providerCache[nasKey(it.type, it.tmdbId)]?.let { c -> now - c.second > ttl } ?: true }
         if (todo.isNotEmpty()) {
@@ -182,21 +184,24 @@ class MediaRepository(
      *  - polecane, Emby i dostępność listy – przy starcie i potem co 24 h (pełne odświeżenie),
      *  - daty odcinków obserwowanych seriali – co 6 h,
      *  - „Kontynuuj” z Emby – za każdym razem (zmienia się po każdym oglądaniu na NAS).
+     * W podróży rzadziej (co 3 dni i co 24 h), żeby oszczędzać dane.
      */
     suspend fun refreshIfDue() {
         restore()
         val now = System.currentTimeMillis()
         val s = settings.current()
-        // Tryb gościa: doszła albo zniknęła aplikacja serwisu – ranking trzeba ułożyć od nowa.
-        if (s.guestMode && hasTmdbKey && rankedFor != null && attempt { signOf(services(s)) }?.let { it != rankedFor } == true) {
+        val fullEvery = if (s.travel) TRAVEL_REFRESH_MS else FULL_REFRESH_MS
+        val showsEvery = if (s.travel) FULL_REFRESH_MS else SHOWS_REFRESH_MS
+        // Tryb gościa i podróżny: doszła albo zniknęła aplikacja serwisu – ranking trzeba ułożyć od nowa.
+        if (s.limited && hasTmdbKey && rankedFor != null && attempt { signOf(services(s)) }?.let { it != rankedFor } == true) {
             refresh()
             return
         }
         when {
             // Odświeżenie już trwa – powrót do Doma w tym czasie nie dokłada drugiego.
-            now - lastRefreshAt > FULL_REFRESH_MS && refreshLock.isLocked -> return
-            now - lastRefreshAt > FULL_REFRESH_MS && now - lastTryAt > RETRY_MS -> refresh()
-            now - lastShowsAt > SHOWS_REFRESH_MS -> {
+            now - lastRefreshAt > fullEvery && refreshLock.isLocked -> return
+            now - lastRefreshAt > fullEvery && now - lastTryAt > RETRY_MS -> refresh()
+            now - lastShowsAt > showsEvery -> {
                 refreshShows()
                 refreshEmbyResume()
             }
@@ -266,13 +271,27 @@ class MediaRepository(
     }
 
     /** Czyje są listy: inny profil Emby = inne dane (nie mieszamy ich nawet w pamięci podręcznej). */
-    private fun owner(s: LauncherSettings) = if (s.guestMode) "gość|${s.guestEmbyProfile}" else ""
+    private fun owner(s: LauncherSettings) = when {
+        s.travel -> "podróż"
+        s.guestMode -> "gość|${s.guestEmbyProfile}"
+        else -> ""
+    }
 
     /** Czy przez czas pytania serwera nie zmienił się profil (wtedy wyniku nie pokazujemy). */
     private suspend fun stillFor(s: LauncherSettings) = owner(settings.current()) == owner(s)
 
     /** „Kontynuuj”: gość widzi tylko to, co zaczął na profilu gości; bez wybranego profilu – nic. */
     private fun Emby.resumeFor(s: LauncherSettings): List<EmbyItem> = if (s.guestMode && s.guestEmbyProfile.isBlank()) emptyList() else resume()
+
+    /** Koniec „Naszego wyjazdu” (albo wejście w tryb podróżny): z telewizora znikają listy i wszystko z NAS-a. */
+    suspend fun forgetLists() {
+        library.clear()
+        val s = settings.current()
+        withContext(Dispatchers.IO) {
+            // Zapisany ranking podróżny nie ma nic o Was i przydaje się bez internetu; domowy kasujemy.
+            if (cache.load(owner(s), null) == null) cache.clear()
+        }
+    }
 
     /** Pilnuje zmiany trybu gościa i jego profilu: inny profil = inne dane, starych nie pokazujemy nawet na chwilę. */
     suspend fun followOwner() {
@@ -290,8 +309,10 @@ class MediaRepository(
         val saved = withContext(Dispatchers.IO) { cache.load(owner(settings.current()), secrets.get(SecretStore.EMBY_KEY)) } ?: return@withLock
         _feeds.value = saved.feeds
         _recentNas.value = saved.recentNas
+        rankedFor = saved.rankedFor
         // Android potrafi zamknąć Doma podczas filmu – po powrocie w ciągu godziny nie pobieramy wszystkiego od nowa.
-        if (System.currentTimeMillis() - saved.savedAt in 0..FRESH_MS) {
+        // W podróży zapisane listy wystarczają także po wyłączeniu telewizora.
+        if (System.currentTimeMillis() - saved.savedAt in 0..(if (settings.current().travel) TRAVEL_REFRESH_MS else FRESH_MS)) {
             lastRefreshAt = saved.savedAt
             lastShowsAt = saved.savedAt
         }
@@ -327,7 +348,7 @@ class MediaRepository(
     }
 
     private suspend fun saveCache(owner: String) = withContext(Dispatchers.IO) {
-        attempt { cache.save(owner, _feeds.value, _recentNas.value, secrets.get(SecretStore.EMBY_KEY)) }
+        attempt { cache.save(owner, _feeds.value, _recentNas.value, secrets.get(SecretStore.EMBY_KEY), rankedFor) }
     }
 
     /** Listy z Emby; zwraca opis problemu albo null. */
@@ -351,7 +372,8 @@ class MediaRepository(
     private suspend fun refreshLibrary(s: LauncherSettings) {
         updateFollowedShows()
         // Lista „Do obejrzenia”: przy starcie launchera i potem raz na 24 h.
-        attempt { checkAvailability(s.providers) }
+        // W podróży nie: listy przyjechały z salonu i tam wrócą, a dostępność w kamperze jest inna.
+        if (!s.travel) attempt { checkAvailability(s.providers) }
         attempt { updateLibraryPosters() }
         // Linki do tytułów w Netflixie / Disney+ – z wyprzedzeniem, żeby „Oglądaj” działało od razu.
         val lib = library.state.value
@@ -367,10 +389,16 @@ class MediaRepository(
             return false to listOf("Wpisz klucz TMDB na stronie konfiguracji w telefonie (zębatka → kod QR).")
         }
         val seerrClient = seerr(s.seerrUrl)
-        val mine = attempt { services(s) } ?: return true to emptyList()
+        val offline = "Lista pojawi się, gdy będzie internet."
+        val nothingYet = _feeds.value.let { it.movies.isEmpty() && it.shows.isEmpty() }
+        val mine = attempt { services(s) } ?: return true to (if (s.travel && nothingYet) listOf(offline) else emptyList())
         rankedFor = signOf(mine)
         if (mine.isEmpty() && seerrClient == null && !(s.guestMode && emby(s) != null)) {
-            return false to listOf("Zaznacz swoje serwisy streamingowe na stronie konfiguracji w telefonie.")
+            return false to listOf(
+                if (s.travel && s.providers.isNotEmpty()) "Na tym telewizorze nie ma aplikacji z zaznaczonych serwisów."
+                else if (s.travel) "Na tym telewizorze nie ma jeszcze aplikacji z filmami. Ranking pojawi się, gdy zainstalujesz np. Netflixa."
+                else "Zaznacz swoje serwisy streamingowe na stronie konfiguracji w telefonie.",
+            )
         }
         return coroutineScope {
             launch { withContext(Dispatchers.IO) { refreshLogos() } }
@@ -378,7 +406,7 @@ class MediaRepository(
             val shows = async { refreshRanking(MediaType.TV, s, mine, seerrClient) }
             val down = !movies.await() or !shows.await()
             val empty = _feeds.value.let { it.movies.isEmpty() && it.shows.isEmpty() }
-            down to (if (down && empty) listOf("TMDB nie odpowiada – sprawdź klucz i połączenie.") else emptyList())
+            down to (if (down && empty) listOf(if (s.travel) offline else "TMDB nie odpowiada – sprawdź klucz i połączenie.") else emptyList())
         }
     }
 
@@ -394,21 +422,21 @@ class MediaRepository(
         val known = async { roundRobin(mine.parallel { p -> tmdb.discover(type, p) }.map { it.orEmpty() }) }
         // Bez tytułów przed premierą (np. zapowiadane hity, których jeszcze nie da się obejrzeć).
         val today = java.time.LocalDate.now().toString()
-        val trending = attempt { tmdb.trending(type, pages = if (s.guestMode) 5 else 2) }?.filter { it.releaseDate != null && it.releaseDate <= today }?.takeIf { it.isNotEmpty() }
+        val trending = attempt { tmdb.trending(type, pages = if (s.limited) 5 else 2) }?.filter { it.releaseDate != null && it.releaseDate <= today }?.takeIf { it.isNotEmpty() }
         val current = _feeds.value.let { if (type == MediaType.MOVIE) it.movies else it.shows }
         if (trending != null || current.isEmpty()) {
             val providerOf = known.await().associate { it.tmdbId to it.provider }
             val base = trending ?: seerrClient?.let { popularInSeerr(type, it) } ?: known.await()
-            val all = withProviders(base.map { it.copy(provider = it.provider ?: providerOf[it.tmdbId]) }, mine, limit = 100)
+            val all = withProviders(base.map { it.copy(provider = it.provider ?: providerOf[it.tmdbId]) }, mine, limit = 100, days = if (s.travel) 14 else 3)
             // Dla wielu tytułów nie wiadomo, gdzie są (TMDB przerywa) – zostaje poprzednia lista i próbujemy znowu.
             val unknown = all.count { it.provider == null && !providerCache.containsKey(nasKey(it.type, it.tmdbId)) }
-            if (s.guestMode && mine.isNotEmpty() && unknown > all.size / 4) return@withContext false
+            if (s.limited && mine.isNotEmpty() && unknown > all.size / 4) return@withContext false
             // Gość widzi tylko to, co obejrzy na tym telewizorze – dla reszty nie szukamy okładek.
-            val named = if (s.guestMode) all.watchable({ true }, ::onNas) else all
+            val named = if (s.limited) all.watchable({ true }, ::onNas) else all
             // Polskie okładki tam, gdzie TMDB je ma.
-            if (stillFor(s) && (named.isNotEmpty() || s.guestMode)) show(attempt { polish.apply(named) } ?: named)
+            if (stillFor(s) && (named.isNotEmpty() || s.limited)) show(attempt { polish.apply(named) } ?: named)
         }
-        if (mine.isNotEmpty() && trending != null && !s.guestMode) {
+        if (mine.isNotEmpty() && trending != null && !s.limited) {
             val b = attempt { because(type, mine) }?.let { b -> b.copy(items = attempt { polish.apply(b.items) } ?: b.items) }
             _feeds.update { if (type == MediaType.MOVIE) it.copy(becauseMovies = b) else it.copy(becauseShows = b) }
         }
@@ -466,8 +494,8 @@ class MediaRepository(
         val s = settings.current()
         val mineIds = (attempt { services(s) } ?: emptyList()).map { it.id }.toSet()
         val ours = details.offersFlatrate.firstOrNull { it.first in mineIds }
-        // Tryb gościa: tylko to, co da się włączyć na tym telewizorze.
-        if (s.guestMode) return@withContext details.copy(item = details.item.copy(provider = ours?.second))
+        // Tryb gościa i podróżny: tylko to, co da się włączyć na tym telewizorze.
+        if (s.limited) return@withContext details.copy(item = details.item.copy(provider = ours?.second))
         val provider = ours?.second ?: details.offersFlatrate.firstOrNull()?.second
         // „Dostępne też: Max · wypożyczenie: Apple TV, Google Play · kupno: …”
         val otherFlat = details.offersFlatrate.filter { it.first !in mineIds && it.second != provider }.map { it.second }.distinct()
@@ -546,7 +574,7 @@ class MediaRepository(
     /** Dodaje serial do obserwowanych. caughtUp = jesteście na bieżąco (obejrzane do ostatniego odcinka). */
     suspend fun follow(tmdbId: Int, caughtUp: Boolean = true) {
         val (details, availability) = withContext(Dispatchers.IO) {
-            tmdb.tvDetails(tmdbId) to (runCatching { tmdb.availability(MediaType.TV, tmdbId, settings.current().providers) }.getOrNull() ?: Availability(null, false))
+            tmdb.tvDetails(tmdbId) to (runCatching { tmdb.availability(MediaType.TV, tmdbId, servicesHere()) }.getOrNull() ?: Availability(null, false))
         }
         val provider = availability.provider
         val plPoster = runCatching { polish.posterFor(MediaType.TV, tmdbId) }.getOrNull()
@@ -624,7 +652,7 @@ class MediaRepository(
     suspend fun addToWatchlist(type: MediaType, tmdbId: Int) {
         if (library.state.value.isOnWatchlist(type, tmdbId)) return
         val (item, availability) = withContext(Dispatchers.IO) {
-            tmdb.item(type, tmdbId) to (runCatching { tmdb.availability(type, tmdbId, settings.current().providers) }.getOrNull() ?: Availability(null, false))
+            tmdb.item(type, tmdbId) to (runCatching { tmdb.availability(type, tmdbId, servicesHere()) }.getOrNull() ?: Availability(null, false))
         }
         val now = System.currentTimeMillis()
         val plPoster = runCatching { polish.posterFor(type, tmdbId) }.getOrNull()
@@ -857,6 +885,7 @@ class MediaRepository(
 
     /** Klient Emby dla tego telewizora (w trybie gościa – na profilu gościa). */
     private fun emby(s: LauncherSettings): Emby? {
+        if (s.travel) return null
         val url = s.embyUrl
         val key = secrets.get(SecretStore.EMBY_KEY)
         if (url.isBlank() || key.isNullOrBlank()) return null
@@ -882,6 +911,8 @@ class MediaRepository(
     companion object {
         const val FULL_REFRESH_MS = 24 * 3600_000L
         const val SHOWS_REFRESH_MS = 6 * 3600_000L
+        /** Pełne odświeżenie w trybie podróżnym. */
+        const val TRAVEL_REFRESH_MS = 3 * FULL_REFRESH_MS
         const val RETRY_MS = 60_000L
         const val FRESH_MS = 3600_000L
         private const val FOR = "_dla"

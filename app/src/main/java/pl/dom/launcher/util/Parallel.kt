@@ -31,6 +31,10 @@ inline fun <T> catching(block: () -> T): Result<T> = try {
     Result.failure(e)
 }
 
+/** Opis błędu na ekran: brak sieci po ludzku, a nie „Unable to resolve host…”. */
+fun screenError(e: Throwable?, other: String): String =
+    if (e is java.io.IOException) "Brak połączenia z internetem." else e?.message ?: other
+
 /**
  * Skleja prośby o tę samą pracę: kto poprosi, zanim się zaczęła, korzysta z jednego wykonania.
  * Prośba w trakcie wykonywania daje jeszcze tylko jedno następne – 10 kliknięć to nie 10 odświeżeń.

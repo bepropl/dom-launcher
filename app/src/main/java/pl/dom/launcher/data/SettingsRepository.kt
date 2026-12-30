@@ -16,6 +16,12 @@ private val Context.dataStore by preferencesDataStore(name = "launcher")
 /** Jakość domku na ekranie głównym. */
 enum class HouseMode { FULL, ECO, OFF }
 
+/**
+ * Gdzie stoi ten telewizor: w domu, u gościa (np. sypialnia gościnna) albo w podróży
+ * (kamper na wynajem, przenośny projektor) – wtedy bez domku, Home Assistanta i NAS-a.
+ */
+enum class TvMode { HOME, GUEST, TRAVEL }
+
 /** Serwis streamingowy z TMDB (np. Netflix = 8), wybrany na stronie w telefonie. */
 data class StreamingProvider(val id: Int, val name: String)
 
@@ -32,7 +38,9 @@ data class LauncherSettings(
     /** Wielkość domku 1–5 (3 = domyślna). */
     val houseSize: Int = 3,
     /** Tryb gościa (np. telewizor w sypialni gościnnej) i profil Emby gościa. */
-    val guestMode: Boolean = false,
+    val mode: TvMode = TvMode.HOME,
+    /** Tryb podróżny: „Nasz wyjazd” – Wasze listy są na tym telewizorze. */
+    val ourTrip: Boolean = false,
     val guestEmbyProfile: String = "",
     val houseMode: HouseMode,
     /** Serwisy, które macie – Filmy i Seriale pokazują tylko to, co jest w nich dostępne. */
@@ -55,7 +63,16 @@ data class LauncherSettings(
     val guestSsid: String = "",
     val guestSecurity: String = "WPA",
     val guestHidden: Boolean = false,
-)
+) {
+    val guestMode: Boolean get() = mode == TvMode.GUEST
+    val travel: Boolean get() = mode == TvMode.TRAVEL
+
+    /** Zębatka za PIN-em, na Starcie same ulubione, a w rankingu tylko to, co da się tu obejrzeć. */
+    val limited: Boolean get() = mode != TvMode.HOME
+
+    /** Bez Waszych list: gość, a w podróży najemca (gdy „Nasz wyjazd” jest wyłączony). */
+    val withoutLists: Boolean get() = guestMode || (travel && !ourTrip)
+}
 
 class SettingsRepository(private val context: Context) {
 
@@ -67,6 +84,8 @@ class SettingsRepository(private val context: Context) {
         val seerrUrl = stringPreferencesKey("seerr_url")
         val houseSize = intPreferencesKey("house_size")
         val guestMode = intPreferencesKey("guest_mode")
+        val travelMode = intPreferencesKey("travel_mode")
+        val ourTrip = intPreferencesKey("our_trip")
         val guestEmbyProfile = stringPreferencesKey("guest_emby_profile")
         val houseMode = stringPreferencesKey("house_mode")
         val providers = stringPreferencesKey("providers")
@@ -98,7 +117,19 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSeerrUrl(url: String) = context.dataStore.edit { it[Keys.seerrUrl] = url.trim().trimEnd('/') }
 
-    suspend fun setGuestMode(on: Boolean) = context.dataStore.edit { it[Keys.guestMode] = if (on) 1 else 0 }
+    /** Zmiana trybu. Wejście w podróżny kasuje też wszystko, co prowadzi do domu – wołać przez [Travel]. */
+    suspend fun setMode(mode: TvMode) = context.dataStore.edit {
+        val wasTravel = (it[Keys.travelMode] ?: 0) == 1
+        it[Keys.guestMode] = if (mode == TvMode.GUEST) 1 else 0
+        it[Keys.travelMode] = if (mode == TvMode.TRAVEL) 1 else 0
+        if (mode != TvMode.TRAVEL) it[Keys.ourTrip] = 0
+        if (mode == TvMode.TRAVEL && !wasTravel) {
+            it[Keys.ourTrip] = 0
+            listOf(Keys.haUrl, Keys.embyUrl, Keys.seerrUrl, Keys.haConfig, Keys.guestEmbyProfile, Keys.guestSsid, Keys.providers).forEach { key -> it.remove(key) }
+        }
+    }
+
+    suspend fun setOurTrip(on: Boolean) = context.dataStore.edit { it[Keys.ourTrip] = if (on) 1 else 0 }
 
     suspend fun setGuestEmbyProfile(name: String) = context.dataStore.edit { it[Keys.guestEmbyProfile] = name.trim() }
 
@@ -144,7 +175,12 @@ class SettingsRepository(private val context: Context) {
         embyUrl = this[Keys.embyUrl].orEmpty(),
         seerrUrl = this[Keys.seerrUrl].orEmpty(),
         houseSize = this[Keys.houseSize] ?: 3,
-        guestMode = (this[Keys.guestMode] ?: 0) == 1,
+        mode = when {
+            (this[Keys.travelMode] ?: 0) == 1 -> TvMode.TRAVEL
+            (this[Keys.guestMode] ?: 0) == 1 -> TvMode.GUEST
+            else -> TvMode.HOME
+        },
+        ourTrip = (this[Keys.ourTrip] ?: 0) == 1,
         guestEmbyProfile = this[Keys.guestEmbyProfile].orEmpty(),
         houseMode = runCatching { HouseMode.valueOf(this[Keys.houseMode] ?: "FULL") }.getOrDefault(HouseMode.FULL),
         providers = this[Keys.providers].orEmpty().split('|').mapNotNull { entry ->

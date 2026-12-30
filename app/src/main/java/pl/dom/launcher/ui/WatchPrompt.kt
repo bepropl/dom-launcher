@@ -41,6 +41,11 @@ object WatchPrompt {
         pending.value = Pending(tmdbId, name, episode, System.currentTimeMillis())
     }
 
+    fun clear() {
+        pending.value = null
+        ask.value = null
+    }
+
     /** Wołane, gdy launcher znów jest na ekranie. */
     fun onLauncherResumed() {
         val p = pending.value ?: return

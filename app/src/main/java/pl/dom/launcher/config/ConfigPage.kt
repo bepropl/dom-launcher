@@ -88,6 +88,10 @@ internal const val CONFIG_PAGE = """<!doctype html>
   .hidden { display: none !important; }
   body.guest .nonguest { display: none !important; }
   body:not(.guest) .guestonly { display: none !important; }
+  body:not(.guest):not(.travel) .limitedonly { display: none !important; }
+  body.travel .nontravel { display: none !important; }
+  body:not(.travel) .travelonly { display: none !important; }
+  body:not(.trip) .triponly { display: none !important; }
   .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
 </style>
 </head>
@@ -225,7 +229,7 @@ actions:
       </div>
       <div class="card">
         <h2>Wasze serwisy</h2>
-        <p class="hint guestonly">Ranking dla gości pokazuje tylko tytuły z zaznaczonych serwisów, których aplikacja jest na tym telewizorze. Gdy nic nie zaznaczysz, liczą się wszystkie zainstalowane.</p>
+        <p class="hint limitedonly">Ranking pokazuje tylko tytuły z zaznaczonych serwisów, których aplikacja jest na tym telewizorze. Gdy nic nie zaznaczysz, liczą się wszystkie zainstalowane.</p>
         <p class="hint" id="provMsg">Dotknij serwisu, żeby go włączyć lub wyłączyć.</p>
         <div id="providers" class="chips"></div>
       </div>
@@ -233,7 +237,7 @@ actions:
 
     <!-- POŁĄCZENIA -->
     <section class="view" id="v-links">
-      <div class="card">
+      <div class="card nontravel">
         <h2>Home Assistant</h2>
         <label for="haUrl">Adres</label>
         <input id="haUrl" placeholder="https://192.168.100.131:8123" autocomplete="off" inputmode="url">
@@ -242,7 +246,7 @@ actions:
         <p class="hint">HA → Twój profil → Bezpieczeństwo → Tokeny dostępu długoterminowego → Utwórz token.</p>
         <div class="row"><button class="small" type="button" data-check="ha">Sprawdź połączenie</button><span class="hint" id="chk-ha" style="margin:0"></span></div>
       </div>
-      <div class="card">
+      <div class="card nontravel">
         <h2>Emby (NAS)</h2>
         <label for="embyUrl">Adres</label>
         <input id="embyUrl" placeholder="http://192.168.1.20:8096" autocomplete="off" inputmode="url">
@@ -251,7 +255,7 @@ actions:
         <p class="hint">Emby → Panel sterowania → Klucze API → Nowy klucz.</p>
         <div class="row"><button class="small" type="button" data-check="emby">Sprawdź połączenie</button><span class="hint" id="chk-emby" style="margin:0"></span></div>
       </div>
-      <div class="card nonguest">
+      <div class="card nonguest nontravel">
         <h2>Seerr (zamawianie na NAS)</h2>
         <label for="seerrUrl">Adres</label>
         <input id="seerrUrl" placeholder="http://192.168.1.20:5055" autocomplete="off" inputmode="url">
@@ -274,24 +278,41 @@ actions:
     <section class="view" id="v-more">
       <div class="card">
         <h2>Ulubione aplikacje</h2>
-        <p class="hint">Rząd na dole ekranu Start. Kolejność zmienisz też na telewizorze – przytrzymaj OK na aplikacji.</p>
+        <p class="hint">Rząd na dole ekranu Start.<span class="nonguest nontravel"> Kolejność zmienisz też na telewizorze – przytrzymaj OK na aplikacji.</span></p>
         <ul class="media" id="favs"></ul>
         <div id="fAddApp"></div>
       </div>
-      <div class="card nonguest">
+      <div class="card nonguest nontravel">
         <h2>Ukryte aplikacje</h2>
         <p class="hint">Ukryte z listy „Wszystkie” na telewizorze. Dalej działają normalnie.</p>
         <ul class="media" id="hiddenApps"></ul>
       </div>
       <div class="card">
-        <h2>Tryb gościa</h2>
-        <p class="hint">Dla telewizora np. w sypialni gościnnej: bez domku, osób w domu i powiadomień, tylko ulubione aplikacje, Filmy i Seriale do oglądania (bez zamawiania i list). Zębatka za PIN-em – bez niego tylko Wi-Fi dla gości. Ustawienie dotyczy tego telewizora.</p>
-        <label class="row"><input type="checkbox" id="guestMode" style="width:auto"> Włącz tryb gościa</label>
+        <h2>Tryb telewizora</h2>
+        <p class="hint">Ustawienie dotyczy tylko tego telewizora. W trybie gościa i podróżnym zębatka jest za PIN-em, bez niego jest tylko Wi-Fi.</p>
+        <label for="mode">Tryb</label>
+        <select id="mode">
+          <option value="HOME">Domowy</option>
+          <option value="GUEST">Gościa (np. sypialnia gościnna)</option>
+          <option value="TRAVEL">Podróżny (kamper, projektor)</option>
+        </select>
+        <p class="hint" id="modeHint" style="margin-top:8px"></p>
         <label for="guest_pin">PIN do zębatki (4 cyfry) <span class="tag" id="has_guest_pin"></span></label>
         <input id="guest_pin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Puste = bez zmian">
+        <div class="nontravel">
         <label for="guestEmbyProfile">Profil Emby dla gości</label>
         <select id="guestEmbyProfile"><option value="">– jak zwykle –</option></select>
         <p class="hint">Z tego profilu Dom bierze „Kontynuuj” i filmy z NAS-a w trybie gościa. Aplikację Emby na tym telewizorze zaloguj na ten sam profil.</p>
+        </div>
+      </div>
+      <div class="card travelonly">
+        <h2>Nasz wyjazd</h2>
+        <p class="hint">Włącz, gdy jedziecie sami: na telewizorze pojawią się „Do obejrzenia” i obserwowane seriale. Wyłącz przed kolejnym najemcą, a Dom usunie Wasze listy z tego telewizora.</p>
+        <label class="row"><input type="checkbox" id="ourTrip" style="width:auto"> Nasz wyjazd</label>
+        <div class="triponly">
+          <p class="hint" style="margin-top:12px">W salonie: ta sama strona → Więcej → Kopia zapasowa → „Pobierz kopię”. Tutaj wczytaj ten plik. Po powrocie tak samo przeniesiesz zmiany do salonu.</p>
+          <button type="button" class="primary" id="tripImportBtn">Wczytaj listy z salonu</button>
+        </div>
       </div>
       <div class="card">
         <h2>Wi-Fi dla gości</h2>
@@ -308,7 +329,7 @@ actions:
         </select>
         <label class="row" style="margin-top:12px"><input type="checkbox" id="guestHidden" style="width:auto"> Sieć ukryta (nie rozgłasza nazwy)</label>
       </div>
-      <div class="card">
+      <div class="card" id="backupCard">
         <h2>Kopia zapasowa</h2>
         <p class="hint">Obserwowane seriale i lista do obejrzenia w jednym pliku.</p>
         <div class="row">
@@ -336,7 +357,7 @@ actions:
 
   <nav>
     <button type="button" class="on" data-view="overview"><span class="ic">◉</span>Przegląd</button>
-    <button type="button" data-view="home"><span class="ic">⌂</span>Dom</button>
+    <button type="button" class="nontravel" data-view="home"><span class="ic">⌂</span>Dom</button>
     <button type="button" data-view="watch"><span class="ic">▶</span>Oglądanie</button>
     <button type="button" data-view="links"><span class="ic">⚿</span>Połączenia</button>
     <button type="button" data-view="more"><span class="ic">⋯</span>Więcej</button>
@@ -353,6 +374,7 @@ actions:
   var SUBS = { overview: "Stan launchera i połączeń", home: "Home Assistant: pogoda, osoby, światła, powiadomienia", watch: "Seriale, filmy i Wasze serwisy", links: "Adresy i klucze", more: "Ulubione aplikacje, kopia zapasowa" };
 
   function el(id) { return document.getElementById(id); }
+  function isTravel() { return !!state && state.mode === "TRAVEL"; }
   function h(tag, cls, text) {
     var n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -492,11 +514,12 @@ actions:
       var list = el("statusList");
       list.textContent = "";
       var haOk = s.ha.status === "connected" ? true : (s.ha.status === "connecting" ? null : false);
-      list.appendChild(statusRow(haOk, "Home Assistant", s.ha.message, s.ha.status === "untrusted" ? "home" : "links"));
+      if (!isTravel()) list.appendChild(statusRow(haOk, "Home Assistant", s.ha.message, s.ha.status === "untrusted" ? "home" : "links"));
       list.appendChild(statusRow(s.tmdb.ok, "TMDB (seriale i filmy)", s.tmdb.message, "links"));
-      list.appendChild(statusRow(s.emby.ok, "Emby (NAS)", s.emby.message, "links"));
-      list.appendChild(statusRow(s.seerr.ok, "Seerr", s.seerr.message, "links"));
-      list.appendChild(statusRow(s.providers > 0, "Serwisy streamingowe", s.providers > 0 ? ("Zaznaczone: " + s.providers) : "Zaznacz swoje serwisy", "watch"));
+      if (!isTravel()) list.appendChild(statusRow(s.emby.ok, "Emby (NAS)", s.emby.message, "links"));
+      if (!isTravel()) list.appendChild(statusRow(s.seerr.ok, "Seerr", s.seerr.message, "links"));
+      if (s.providers === 0 && isTravel()) list.appendChild(statusRow(true, "Serwisy streamingowe", "Wszystkie zainstalowane na tym telewizorze"));
+      else list.appendChild(statusRow(s.providers > 0, "Serwisy streamingowe", s.providers > 0 ? ("Zaznaczone: " + s.providers) : "Zaznacz swoje serwisy", "watch"));
       if (s.update) list.appendChild(statusRow(null, "Aktualizacja", s.update));
       el("counts").textContent = "Obserwowane seriale: " + s.shows + " · Do obejrzenia: " + s.watchlist + " · Wersja " + s.version;
       el("about").textContent = "Dom " + s.version + ". Aktualizacje instalujesz na telewizorze: zębatka → Aktualizacja Dom.";
@@ -729,13 +752,34 @@ actions:
   el("haUrl").onchange = function () { saveField({ haUrl: el("haUrl").value.trim() }, "Zapisano adres – łączę…"); haPolls = 0; };
   el("embyUrl").onchange = function () { saveField({ embyUrl: el("embyUrl").value.trim() }); };
   el("seerrUrl").onchange = function () { saveField({ seerrUrl: el("seerrUrl").value.trim() }); };
-  el("guestMode").onchange = function () {
-    if (el("guestMode").checked && !(state.secrets && state.secrets.guest_pin)) {
-      toast("Najpierw ustaw PIN – bez niego nie wejdziesz do ustawień w trybie gościa");
-      el("guestMode").checked = false;
+  var MODE_HINTS = {
+    HOME: "Domek, Home Assistant, NAS i Wasze listy.",
+    GUEST: "Bez domku, osób w domu i powiadomień. Tylko ulubione aplikacje oraz Filmy i Seriale do oglądania, bez zamawiania i list.",
+    TRAVEL: "Bez domku, Home Assistanta i NAS-a. Tylko ulubione aplikacje oraz to, co jest w zainstalowanych serwisach. Oszczędza dane i działa też bez internetu."
+  };
+  el("mode").onchange = function () {
+    var mode = el("mode").value;
+    if (mode !== "HOME" && !(state.secrets && state.secrets.guest_pin)) {
+      toast("Najpierw ustaw PIN – bez niego nie wejdziesz potem do ustawień");
+      el("mode").value = state.mode;
       return;
     }
-    saveField({ guestMode: el("guestMode").checked }, el("guestMode").checked ? "Tryb gościa włączony" : "Tryb gościa wyłączony");
+    if (mode === "TRAVEL" && !confirm("Tryb podróżny usunie z tego telewizora klucze i adresy Home Assistanta, Emby i Seerr, Wi-Fi dla gości, wybór serwisów oraz Wasze listy. Włączyć?")) {
+      el("mode").value = state.mode;
+      return;
+    }
+    saveField({ mode: mode }, "Zmieniono tryb telewizora");
+  };
+  el("ourTrip").onchange = function () {
+    var on = el("ourTrip").checked;
+    if (!on && !confirm("Usunąć Wasze listy z tego telewizora? Jeśli coś tu zmieniliście, najpierw pobierz kopię.")) {
+      el("ourTrip").checked = true;
+      return;
+    }
+    api("/api/trip", { on: on }).then(function () {
+      toast(on ? "Włączono – teraz wczytaj listy z salonu" : "Usunięto Wasze listy z tego telewizora");
+      return loadState();
+    }).catch(function (e) { fail(e); el("ourTrip").checked = !on; });
   };
   el("guestEmbyProfile").onchange = function () { saveField({ guestEmbyProfile: el("guestEmbyProfile").value }); };
   function loadEmbyProfiles(current) {
@@ -833,6 +877,7 @@ actions:
     }).catch(fail);
   };
   el("importBtn").onclick = function () { el("importFile").click(); };
+  el("tripImportBtn").onclick = function () { el("importFile").click(); };
   el("importFile").onchange = function () {
     var file = el("importFile").files[0];
     if (!file) return;
@@ -885,12 +930,19 @@ actions:
     return api("/api/state").then(function (s) {
       state = s;
       // Tryb gościa: tylko opcje używane przez ten telewizor.
-      document.body.classList.toggle("guest", !!s.guestMode);
+      document.body.classList.toggle("guest", !!s.viewOnly);
+      document.body.classList.toggle("travel", s.mode === "TRAVEL");
+      document.body.classList.toggle("trip", s.mode === "TRAVEL" && !!s.ourTrip);
+      // W kamperze bez „Naszego wyjazdu” nie ma list, więc nie ma też czego kopiować.
+      el("backupCard").classList.toggle("hidden", s.mode === "TRAVEL" && !s.ourTrip);
+      if (s.mode === "TRAVEL" && current === "home") show("overview");
       el("haUrl").value = s.haUrl || "";
       el("embyUrl").value = s.embyUrl || "";
       el("seerrUrl").value = s.seerrUrl || "";
       ["ha_token", "emby_key", "tmdb_key", "guest_wifi", "seerr_key", "guest_pin"].forEach(function (name) { el("has_" + name).textContent = s.secrets[name] ? "zapisany ✓" : ""; });
-      el("guestMode").checked = !!s.guestMode;
+      el("mode").value = s.mode;
+      el("modeHint").textContent = MODE_HINTS[s.mode];
+      el("ourTrip").checked = !!s.ourTrip;
       loadEmbyProfiles(s.guestEmbyProfile);
       el("guestSsid").value = s.guest.ssid || "";
       el("guestSecurity").value = s.guest.security || "WPA";

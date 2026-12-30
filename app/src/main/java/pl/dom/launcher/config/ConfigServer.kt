@@ -10,6 +10,8 @@ import pl.dom.launcher.LauncherApp
 import pl.dom.launcher.data.AppsRepository
 import pl.dom.launcher.data.SecretStore
 import pl.dom.launcher.data.StreamingProvider
+import pl.dom.launcher.data.Travel
+import pl.dom.launcher.data.TvMode
 import pl.dom.launcher.media.Episode
 import pl.dom.launcher.ha.HaNotification
 import pl.dom.launcher.ha.HaConfig
@@ -137,6 +139,7 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
             }
             post && session.uri == "/api/search" -> json(Response.Status.OK, search(body(session).optString("q")))
             post && session.uri == "/api/library" -> {
+                listsAllowed()
                 libraryAction(body(session))
                 // Sama zmiana na liście nie wymaga pobierania wszystkiego – tylko „Gotowe do oglądania” liczy się od nowa.
                 app.scope.launch { runCatching { if (app.media.hasSeerr) app.media.refreshNas() } }
@@ -146,13 +149,25 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
                 newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", app.media.library.export()).apply {
                     addHeader("Cache-Control", "no-store")
                 }
+            // „Nasz wyjazd”: włączenie i wyłączenie (wyłączenie kasuje listy z telewizora).
+            post && session.uri == "/api/trip" -> {
+                val on = body(session).getBoolean("on")
+                runBlocking { app.travel.setOurTrip(on) }
+                ok()
+            }
             post && session.uri == "/api/import" -> {
+                listsAllowed()
                 runBlocking { app.media.library.import(body(session).getString("json")) }
                 refreshMedia()
                 json(Response.Status.OK, library())
             }
             else -> json(Response.Status.NOT_FOUND, JSONObject().put("error", "Nieznane polecenie"))
         }
+    }
+
+    /** W podróży listy mogą być na telewizorze tylko przy włączonym „Naszym wyjeździe”. */
+    private fun listsAllowed() = runBlocking {
+        app.settings.current().let { check(!it.travel || it.ourTrip) { "Najpierw włącz „Nasz wyjazd”." } }
     }
 
     private fun body(session: IHTTPSession): JSONObject {
@@ -331,7 +346,9 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
             .put("haUrl", s.haUrl)
             .put("embyUrl", s.embyUrl)
             .put("seerrUrl", s.seerrUrl)
-            .put("guestMode", s.guestMode)
+            .put("mode", s.mode.name)
+            .put("ourTrip", s.ourTrip)
+            .put("viewOnly", s.withoutLists)
             .put("guestEmbyProfile", s.guestEmbyProfile)
             .put("favorites", JSONArray(favorites))
             .put("apps", JSONArray(all.map { JSONObject().put("pkg", it.packageName).put("label", it.label) }))
@@ -344,10 +361,12 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
     private fun save(body: JSONObject) = runBlocking {
         val s = app.settings
         if (body.has("idleMinutes")) s.setIdleMinutes(body.getInt("idleMinutes"))
-        if (body.has("haUrl")) s.setHaUrl(body.getString("haUrl"))
-        if (body.has("embyUrl")) s.setEmbyUrl(body.getString("embyUrl"))
-        if (body.has("seerrUrl")) s.setSeerrUrl(body.getString("seerrUrl"))
-        if (body.has("guestMode")) s.setGuestMode(body.optBoolean("guestMode"))
+        // Najpierw tryb: w podróżnym adresów i kluczy do domu nie da się wpisać.
+        if (body.has("mode")) app.travel.setMode(TvMode.valueOf(body.getString("mode")))
+        val travel = s.current().travel
+        if (body.has("haUrl") && !travel) s.setHaUrl(body.getString("haUrl"))
+        if (body.has("embyUrl") && !travel) s.setEmbyUrl(body.getString("embyUrl"))
+        if (body.has("seerrUrl") && !travel) s.setSeerrUrl(body.getString("seerrUrl"))
         if (body.has("guestEmbyProfile")) s.setGuestEmbyProfile(body.optString("guestEmbyProfile"))
         body.optJSONArray("favorites")?.let { arr ->
             s.setFavorites((0 until arr.length()).map { arr.getString(it) })
@@ -365,7 +384,7 @@ class ConfigServer(context: Context, private val pin: String) : NanoHTTPD(PORT) 
         }
         // Sekrety: pusty tekst = bez zmian, "-" = usuń.
         body.optJSONObject("secrets")?.let { sec ->
-            SecretStore.ALL.forEach { name ->
+            SecretStore.ALL.filterNot { travel && it in Travel.HOME_KEYS }.forEach { name ->
                 val value = sec.optString(name, "")
                 when {
                     value == "-" -> app.secrets.put(name, null)

@@ -44,7 +44,7 @@ check("odpowiedź się zapisuje", [s for s in phone.call("library")[1]["shows"] 
 # ---- Telewizor gościa: bez Seerr, serwisów nikt nie zaznaczył ----
 phone.call("save", {"seerrUrl": "", "secrets": {"seerr_key": "-"}})
 phone.call("providers", {"providers": []})
-phone.call("save", {"guestMode": True, "guestEmbyProfile": "Goscie"})
+phone.call("save", {"mode": "GUEST", "guestEmbyProfile": "Goscie"})
 time.sleep(12)
 home()
 check("Start gościa: „Kontynuuj” z jego profilu", wait("Zaczęty Goscie", 20) and "Zaczęty Dom" not in screen(), screen()[:300])

@@ -30,7 +30,7 @@ class MainActivity : ComponentActivity() {
                 val app = LauncherApp.from(this)
                 val first by produceState<LauncherSettings?>(null) {
                     val s = app.settings.current()
-                    GuestMode.on.value = s.guestMode
+                    GuestMode.apply(s)
                     runCatching { app.media.restore() }
                     value = s
                 }

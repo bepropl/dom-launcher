@@ -54,10 +54,11 @@ import pl.dom.launcher.config.Net
 import pl.dom.launcher.config.qrBitmap
 import pl.dom.launcher.data.HouseMode
 import pl.dom.launcher.data.LauncherSettings
+import pl.dom.launcher.data.TvMode
 import pl.dom.launcher.update.UpdateState
 
 @Composable
-fun SettingsScreen(settings: LauncherSettings?) {
+fun SettingsScreen(settings: LauncherSettings?, onMenu: (MenuRequest) -> Unit = {}, onMessage: (String) -> Unit = {}) {
     // Po otwarciu kursor od razu trafia do ustawień (inaczej po zamknięciu panelu zębatki nic nie było zaznaczone).
     val firstButton = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) {
@@ -102,26 +103,8 @@ fun SettingsScreen(settings: LauncherSettings?) {
             .padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        val hasPin = app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN)
         Text("Ustawienia", fontSize = 20.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
-
-        Section {
-            Text("Tryb gościa", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
-            val guestOn = settings?.guestMode == true
-            val hasPin = app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN)
-            Text(
-                when {
-                    guestOn -> "Włączony: bez domku, osób w domu i powiadomień, tylko ulubione aplikacje; zębatka za PIN-em."
-                    hasPin -> "Dla telewizora np. w sypialni gościnnej. Zębatka będzie wymagać PIN-u (bez niego tylko Wi-Fi dla gości)."
-                    else -> "Najpierw ustaw PIN na stronie w telefonie (Więcej → Tryb gościa)."
-                },
-                fontSize = 10.sp, color = Palette.Soft,
-            )
-            if (guestOn || hasPin) {
-                Button(onClick = { scope.launch { app.settings.setGuestMode(!guestOn) } }) {
-                    Text(if (guestOn) "Wyłącz tryb gościa" else "Włącz tryb gościa", fontSize = 11.sp)
-                }
-            }
-        }
 
         Section {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -135,7 +118,8 @@ fun SettingsScreen(settings: LauncherSettings?) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Konfiguracja z telefonu", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
                     Text(
-                        "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucze Home Assistanta, Emby i TMDB, wybierzesz serwisy, obserwowane seriale i ułożysz aplikacje.",
+                        if (settings?.travel == true) "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucz TMDB, wybierzesz serwisy, ułożysz aplikacje i wczytasz listy na „Nasz wyjazd”."
+                        else "Zeskanuj kod telefonem podłączonym do tej samej sieci. Wpiszesz tam klucze Home Assistanta, Emby i TMDB, wybierzesz serwisy, obserwowane seriale i ułożysz aplikacje.",
                         fontSize = 10.sp, color = Palette.Soft,
                     )
                     Text(url ?: "Telewizor nie ma połączenia z siecią.", fontSize = 11.sp, color = Palette.Amber)
@@ -153,6 +137,66 @@ fun SettingsScreen(settings: LauncherSettings?) {
         }
 
         Section {
+            Text("Tryb telewizora", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+            val mode = settings?.mode ?: TvMode.HOME
+            Text(
+                when {
+                    mode == TvMode.GUEST -> "Gościa: bez domku, osób w domu i powiadomień, tylko ulubione aplikacje; zębatka za PIN-em."
+                    mode == TvMode.TRAVEL -> "Podróżny: bez domku, Home Assistanta i NAS-a, tylko ulubione aplikacje; zębatka za PIN-em."
+                    hasPin -> "Domowy. Gościa – np. do sypialni gościnnej, podróżny – do kampera albo na projektor. W obu zębatka wymaga PIN-u, bez niego jest tylko Wi-Fi."
+                    else -> "Domowy. Żeby wybrać tryb gościa albo podróżny, najpierw ustaw PIN na stronie w telefonie (Więcej → Tryb telewizora)."
+                },
+                fontSize = 10.sp, color = Palette.Soft,
+            )
+            fun switch(m: TvMode) {
+                scope.launch { runCatching { app.travel.setMode(m) }.onFailure { onMessage(it.message ?: "Nie udało się zmienić trybu") } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(TvMode.HOME to "Domowy", TvMode.GUEST to "Gościa", TvMode.TRAVEL to "Podróżny").forEach { (m, label) ->
+                    // Kursor zaczyna pod kodem QR, żeby kod i PIN były od razu widoczne.
+                    Button(modifier = if (m == mode) Modifier.focusRequester(firstButton) else Modifier, onClick = {
+                        when {
+                            m == mode -> Unit
+                            !app.secrets.has(pl.dom.launcher.data.SecretStore.GUEST_PIN) && m != TvMode.HOME -> onMessage("Najpierw ustaw PIN w telefonie: Więcej → Tryb telewizora")
+                            m == TvMode.TRAVEL -> onMenu(
+                                MenuRequest(
+                                    "Tryb podróżny usunie z tego telewizora klucze i adresy Home Assistanta, Emby i Seerr, Wi-Fi dla gości, wybór serwisów oraz Wasze listy. Listy możesz wcześniej zapisać w telefonie (Kopia zapasowa).",
+                                    listOf(MenuAction("Anuluj") {}, MenuAction("Włącz i usuń") { switch(m) }),
+                                ),
+                            )
+                            else -> switch(m)
+                        }
+                    }) { Text(if (m == mode) "✓ $label" else label, fontSize = 11.sp) }
+                }
+            }
+        }
+
+        if (settings?.travel == true) Section {
+            val trip = settings.ourTrip
+            Text("Nasz wyjazd", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
+            Text(
+                if (trip) "Włączony: widać „Do obejrzenia” i obserwowane seriale. Listy z salonu wczytasz w telefonie (Więcej → Nasz wyjazd). Wyłącz przed kolejnym najemcą – Dom usunie je z tego telewizora."
+                else "Wyłączony: na telewizorze nie ma Waszych list. Włącz, gdy jedziecie sami.",
+                fontSize = 10.sp, color = Palette.Soft,
+            )
+            fun setTrip(on: Boolean) {
+                scope.launch {
+                    runCatching { app.travel.setOurTrip(on) }
+                        .onSuccess { onMessage(if (on) "„Nasz wyjazd” włączony – wczytaj listy w telefonie" else "Usunięto Wasze listy z tego telewizora") }
+                        .onFailure { onMessage(it.message ?: "Nie udało się zmienić") }
+                }
+            }
+            Button(onClick = {
+                if (trip) onMenu(
+                    MenuRequest(
+                        "Usunąć Wasze listy z tego telewizora? Jeśli coś tu zmieniliście, najpierw pobierz kopię w telefonie i wczytaj ją w salonie.",
+                        listOf(MenuAction("Anuluj") {}, MenuAction("Wyłącz i usuń listy") { setTrip(false) }),
+                    ),
+                ) else setTrip(true)
+            }) { Text(if (trip) "Wyłącz „Nasz wyjazd”" else "Włącz „Nasz wyjazd”", fontSize = 11.sp) }
+        }
+
+        Section {
             Text("Dom jako ekran główny", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
             val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
             val overrideOn = remember(lifecycleState) { HomeOverrideService.isEnabled(context) }
@@ -161,7 +205,7 @@ fun SettingsScreen(settings: LauncherSettings?) {
                 else "Włącz usługę „Dom – ekran główny” w Ułatwieniach dostępu. Wtedy Home i włączenie telewizora zawsze otworzą Dom (jak „Override” w Projectivy).",
                 fontSize = 10.sp, color = if (overrideOn) Palette.Ok else Palette.Soft,
             )
-            Button(modifier = Modifier.focusRequester(firstButton), onClick = {
+            Button(onClick = {
                 runCatching {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
@@ -172,7 +216,7 @@ fun SettingsScreen(settings: LauncherSettings?) {
             )
         }
 
-        Section {
+        if (settings?.travel != true) Section {
             Text("Domek w tle", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
             val mode = settings?.houseMode ?: HouseMode.FULL
             Text(
@@ -223,7 +267,7 @@ fun SettingsScreen(settings: LauncherSettings?) {
             }
         }
 
-        Section {
+        if (settings?.travel != true) Section {
             Text("Aplikacje", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Palette.Text)
             val hiddenCount = settings?.hiddenApps?.size ?: 0
             val showHidden by AppsVisibility.showHidden.collectAsState()
@@ -252,7 +296,8 @@ fun SettingsScreen(settings: LauncherSettings?) {
                 }
             }
             Text(
-                "W trybie spoczynku: domek na środku, godzina, temperatury i osoby w domu. Wszystko powoli wędruje po ekranie, " +
+                (if (settings?.travel == true) "W trybie spoczynku zostaje sama godzina. Powoli" else "W trybie spoczynku: domek na środku, godzina, temperatury i osoby w domu. Wszystko powoli") +
+                    " wędruje po ekranie, " +
                     "a po 2 godzinach dodatkowo przygasa. Wygaszacz telewizora nie włącza się, gdy na ekranie jest Dom.",
                 fontSize = 9.sp, color = Palette.Muted,
             )
@@ -269,7 +314,7 @@ fun SettingsScreen(settings: LauncherSettings?) {
                 }
             }
             val away = settings?.blankWhenAway ?: true
-            Button(onClick = { scope.launch { app.settings.setBlankWhenAway(!away) } }) {
+            if (settings?.travel != true) Button(onClick = { scope.launch { app.settings.setBlankWhenAway(!away) } }) {
                 Text((if (away) "✓ " else "") + "Czarny ekran, gdy nikogo nie ma w domu (Home Assistant)", fontSize = 11.sp)
             }
         }

@@ -68,6 +68,9 @@ fun StartScreen(
     updateState: UpdateState = UpdateState.Idle,
     /** Tryb gościa: same ulubione aplikacje – bez kart, „Wszystkich” i przestawiania. */
     guest: Boolean = false,
+    /** Tryb podróżny: nad aplikacjami pusto, a przy „Naszym wyjeździe” ([lists]) nowe odcinki Waszych seriali. */
+    travel: Boolean = false,
+    lists: Boolean = !guest,
 ) {
     val firstApp = remember { FocusRequester() }
     // Po starcie fokus ląduje na pierwszej aplikacji, a nie w menu.
@@ -121,7 +124,17 @@ fun StartScreen(
     Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
       // Górna część zajmuje tylko wolne miejsce – rząd aplikacji na dole nigdy się nie spłaszcza.
       Column(Modifier.weight(1f).fillMaxWidth()) {
-       if (!guest) {
+       if (travel) {
+        val shows = if (lists) library.showsWithNewEpisodes().sortedByDescending { it.watchedAt } else emptyList()
+        if (shows.isNotEmpty()) {
+            HeroCards(
+                "Nowe odcinki Waszych seriali", "${shows.size} do obejrzenia",
+                shows.map { show ->
+                    "show-${show.tmdbId}" to @Composable { big: Boolean, w: Dp, h: Dp -> FollowedShowCard(show, feeds, actions, w, h, big) }
+                },
+            )
+        }
+       } else if (!guest) {
         // Ostatnio oglądany serial na pierwszym miejscu – on dostaje dużą kartę.
         val shows = library.showsWithNewEpisodes().sortedByDescending { it.watchedAt }
         // Najwyżej 3 pozycje: jedna duża „Dalej” i dwie mniejsze obok (reszta w Serialach).

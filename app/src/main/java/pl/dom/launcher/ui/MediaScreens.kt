@@ -215,7 +215,7 @@ fun WatchlistScreen(library: Library, feeds: Feeds, actions: MediaActions) {
             compareBy<ToWatch> { it.released }.thenBy { it.releaseDate ?: "9999" }.thenBy { it.title.lowercase() },
         )
         if (ready.isNotEmpty()) {
-            MediaRow("Gotowe do oglądania", "Niezaczęte, w Waszych serwisach albo na NAS-ie · OK – szczegóły") {
+            MediaRow("Gotowe do oglądania", if (GuestMode.travel.value) "Niezaczęte, w Waszych serwisach · OK – szczegóły" else "Niezaczęte, w Waszych serwisach albo na NAS-ie · OK – szczegóły") {
                 items(ready, key = { "r-${it.type}-${it.tmdbId}" }) { entry -> ToWatchPoster(entry, actions) }
             }
         }
@@ -341,7 +341,7 @@ private fun SearchSection(type: MediaType, actions: MediaActions, reset: Int) {
             val r = results
             when {
                 r == null -> EmptyNote("Szukam „$searched”…")
-                r.isFailure -> EmptyNote(r.exceptionOrNull()?.message ?: "Nie udało się wyszukać")
+                r.isFailure -> EmptyNote(pl.dom.launcher.util.screenError(r.exceptionOrNull(), "Nie udało się wyszukać"))
                 r.getOrThrow().isEmpty() -> EmptyNote("Nic nie znalazłem dla „$searched”.")
                 else -> MediaRow("Wyniki: „$searched”", "OK – szczegóły, obserwuj, + Do obejrzenia") {
                     items(r.getOrThrow(), key = { "find-${it.tmdbId}" }) { item -> TmdbPoster(item, actions) }
@@ -353,7 +353,7 @@ private fun SearchSection(type: MediaType, actions: MediaActions, reset: Int) {
 
 private const val GUEST_HINT = "Tylko to, co obejrzycie na tym telewizorze · OK – szczegóły"
 
-/** Ranking do pokazania. Tryb gościa: tylko tytuły z zainstalowanych aplikacji i z NAS-a, numerowane od nowa. */
+/** Ranking do pokazania. Tryb gościa i podróżny: tylko tytuły z zainstalowanych aplikacji i z NAS-a, numerowane od nowa. */
 @Composable
 private fun rememberTop(list: List<MediaItem>, feeds: Feeds): List<MediaItem> {
     val guest by GuestMode.on.collectAsState()
@@ -435,7 +435,8 @@ fun ShowsScreen(library: Library, feeds: Feeds, actions: MediaActions, searchRes
                 }
             }
         }
-        if (!guest && library.shows.isNotEmpty()) {
+        val viewOnly by GuestMode.viewOnly.collectAsState()
+        if (!viewOnly && library.shows.isNotEmpty()) {
             MediaRow("Obserwowane", "OK – szczegóły i odcinki") {
                 items(library.shows, key = { "f-${it.tmdbId}" }) { show ->
                     val service = rememberServiceLogo(show.provider)
